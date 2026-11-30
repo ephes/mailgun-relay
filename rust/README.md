@@ -390,6 +390,9 @@ filename even when the part has no `Content-Disposition` header.
 If the captured MIME cannot be decoded, the case fails with the parser
 exception class. The report still includes its observed HTTP statuses and
 capture counts, and the harness runs the remaining cases.
+An HTTP 200 paired with a captured message requires a JSON object with a
+string `id` before the harness compares it with the MIME Message-ID. An
+invalid queue receipt fails that case and the remaining cases still run.
 Expected differences name their entry of PLAN.md section 3; any other
 difference fails. A difference that keeps the status pins both differing values
 and compares the rest of the case in full. From the repository root:

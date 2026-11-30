@@ -1162,7 +1162,9 @@ the runner's `python3`):
   the MIME tree with disposition, filename and Content-ID on containers and
   leaves, decoded bodies with one trailing newline tolerated, and part types
   and data), no Bcc header,
-  Message-Id equal to the response `id`, Date present; for the Rust
+  Message-Id equal to the response `id`, Date present. With a captured message,
+  a 200 response must be a JSON object with a string `id`. An invalid queue
+  receipt is recorded as a case failure and later cases still run. For the Rust
   message additionally 7-bit, CRLF only, lines ≤ 998, encoded words ≤ 75
   and no parser defects beyond Python's own, including defects in any header
   occurrence and duplicate singleton fields; the `event=request` and

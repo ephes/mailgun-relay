@@ -124,7 +124,7 @@ class Response:
             return None
         try:
             return json.loads(self.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
 
 
@@ -486,7 +486,9 @@ def _compare_http(
                         f" {rust_values[key][0]!r} vs {rust_values[key][1]!r}"
                     )
                 continue
-            kept = text in KEPT_TEXTS or str(text).startswith("token not allowed for ")
+            kept = isinstance(text, str) and (
+                text in KEPT_TEXTS or text.startswith("token not allowed for ")
+            )
             # 404/405 details and /health's status are kept as they are.
             if key != "message" or kept:
                 if text != rs_json.get(key):
@@ -502,10 +504,16 @@ def _compare_http(
 def _message_problems(name: str, raw: bytes, response: Response) -> list[str]:
     message = semantic.parse(raw)
     problems = []
-    # Python folds the Message-ID with the production PUBLIC_HOST; the parser
-    # of Python 3.12.3 (the shadow host's python3) keeps the folding space.
-    if response.status == 200 and str(message["Message-ID"]).strip() != response.json()["id"]:
-        problems.append(f"{name}: Message-Id {message['Message-ID']} is not the response id")
+    if response.status == 200:
+        receipt = response.json()
+        receipt_id = receipt.get("id") if isinstance(receipt, dict) else None
+        if not isinstance(receipt_id, str):
+            problems.append(
+                f"{name}: invalid queue receipt (expected a JSON object with a string id)"
+            )
+        # The Python 3.12.3 parser on the shadow host keeps the folding space.
+        elif str(message["Message-ID"]).strip() != receipt_id:
+            problems.append(f"{name}: Message-Id {message['Message-ID']} is not the response id")
     if message["Date"] is None:
         problems.append(f"{name}: no Date")
     if message["Bcc"] is not None:

@@ -809,6 +809,42 @@ def test_report_retains_case_when_smtp_message_cannot_decode(
     assert bad["smtp_sessions"] == bad["messages"] == bad["request_records"] == 1
 
 
+@pytest.mark.parametrize(
+    ("bad_target", "body"),
+    [
+        ("rust", "{"),
+        ("rust", "[]"),
+        ("rust", '{"message":"Queued. Thank you."}'),
+        ("rust", '{"id":42,"message":"Queued. Thank you."}'),
+        ("python", '{"message":[]}'),
+        ("python", "[" * 20_000 + "]" * 20_000),
+    ],
+    ids=["syntax", "array", "missing-id", "numeric-id", "non-text-message", "deep-nesting"],
+)
+def test_report_retains_case_with_invalid_queue_receipt(
+    monkeypatch: pytest.MonkeyPatch, bad_target: str, body: str
+) -> None:
+    def run_case(target: run_parity.Target, case: corpus.Case, n: int) -> run_parity.Outcome:
+        outcome = _outcome()
+        if target.name == bad_target and case.name == "bad-receipt":
+            outcome.response = _response(200, body)
+        return outcome
+
+    monkeypatch.setattr(run_parity, "run_case", run_case)
+    cases = [corpus.Case(name, corpus.Request(), 200) for name in ("bad-receipt", "valid")]
+    py = run_parity.Target("python", ("127.0.0.1", 1))
+    rs = run_parity.Target("rust", ("127.0.0.1", 2))
+    report = run_parity.Report()
+    run_parity.run_cases(py, rs, cases, report, [0], False)
+
+    assert [case["name"] for case in report.cases] == ["bad-receipt", "valid"]
+    assert report.cases[0]["messages"] == 1
+    assert report.passed == 1 and report.skipped == []
+    [(name, diffs)] = report.failures
+    assert name == "bad-receipt"
+    assert f"{bad_target}: invalid queue receipt (expected a JSON object with a string id)" in diffs
+
+
 def _record_one_case(args: Any, cases: list[corpus.Case], report: run_parity.Report) -> None:
     report.observe(cases[0], _outcome(), _outcome())
     report.record(cases[0].name, [], None, False)
