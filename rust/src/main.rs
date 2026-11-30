@@ -232,9 +232,14 @@ async fn supervise_listeners(
     tasks: &TaskTracker,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let mut outcome = tokio::select! {
-        () = shutdown => Ok(()),
-        Some(result) = servers.join_next() => Err(format!("server stopped: {result:?}")),
+    let early_exit = tokio::select! {
+        // The signal may win even when a listener has already finished.
+        () = shutdown => servers.try_join_next(),
+        Some(result) = servers.join_next() => Some(result),
+    };
+    let mut outcome = match early_exit {
+        Some(result) => Err(format!("server stopped: {result:?}")),
+        None => Ok(()),
     };
     let _ = stop.send(true);
     while let Some(result) = servers.join_next().await {
@@ -535,5 +540,38 @@ mod shutdown_tests {
         assert!(submission.is_finished());
         assert!(error.contains("initiating listener failure"), "{error}");
         assert!(!error.contains("secondary listener failure"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn finished_listener_is_a_failure_when_shutdown_is_also_ready() {
+        // Both branches are ready on each run. Repeat to exercise Tokio's
+        // randomized select order.
+        for _ in 0..64 {
+            let (stop, stopped) = watch::channel(false);
+            let mut servers = JoinSet::new();
+            let listener = servers.spawn(async { Ok(()) });
+            let deadline = Duration::from_secs(2);
+            tokio::time::timeout(deadline, async {
+                while !listener.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+
+            let tasks = TaskTracker::new();
+            let (finish, finish_submission) = oneshot::channel();
+            let submission = tasks.spawn(async { finish_submission.await.unwrap() });
+            let service = supervise_listeners(servers, stop, &tasks, std::future::ready(()));
+            tokio::pin!(service);
+
+            assert!(futures_util::poll!(&mut service).is_pending());
+            assert!(*stopped.borrow());
+            assert!(tasks.is_closed());
+            finish.send(()).unwrap();
+            let outcome = tokio::time::timeout(deadline, service).await.unwrap();
+            assert!(submission.is_finished());
+            assert_eq!(outcome.unwrap_err(), "server stopped: Ok(Ok(()))");
+        }
     }
 }

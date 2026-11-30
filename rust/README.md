@@ -311,13 +311,15 @@ On SIGTERM or SIGINT, the relay stops all listeners and waits for in-flight
 requests, including submissions whose clients disconnected. The relay then
 closes log admission before waiting up to one second for accepted records to
 drain. Shutdown callers wait independently and share the writer's drain
-result. A listener that exits early triggers the same drain. The relay
-attempts to report the initiating listener failure after the drain and exits 1
-even if stderr stalls.
+result. A listener that exits before the stop notification triggers the same
+drain, including when the signal and listener exit are both ready. The relay
+attempts to report the listener failure after the drain and exits 1 even if
+stderr stalls.
 Configuration and bind failures also exit 1. If the named log writer thread
 cannot start, the relay reports `cannot start the log writer` on stderr and
 exits 1 before creating any listeners.
-A signal-triggered shutdown exits 0 even if the log drain is unconfirmed.
+A signal-triggered shutdown with a successful listener drain exits 0 even if
+the log drain is unconfirmed.
 
 Both secrets loaders refuse a label equal to the SMTP password or any loaded
 token digest, regardless of policy order; digest comparison trims whitespace
