@@ -1817,8 +1817,9 @@ encoding failures, full or unavailable queues, and write or flush failures
 separately, excluding filtered records. After its bounded drain, the Rust
 process attempts one stderr summary when any counter is nonzero or the drain
 remains unconfirmed. The summary counts observed losses and flags an expired
-drain deadline. After requests drain, closure and enqueueing
-share a short guard. Closing the sole sender lets the writer drain all accepted
+drain deadline. The relay attempts any final service error before the summary,
+within a shared 100 ms stderr reporting budget. After requests drain, closure
+and enqueueing share a short guard. Closing the sole sender lets the writer drain all accepted
 records before disconnecting. Sink writes and the one-second drain wait happen
 outside the guard. Drain completion is shared, with an independent wait budget
 per caller. A stalled sink may lose the tail when the process exits.

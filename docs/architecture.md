@@ -370,9 +370,9 @@ final write or flush also counts as a sink failure.
 Sink writes and the one-second drain wait occur outside the guard. Drain
 completion or abnormal writer exit is shared, with an independent wait
 budget per caller. A stalled sink may lose the tail when the process exits.
-The log summary and any final service error share a single 100 ms stderr
-reporting budget after the drain. Listener failures still exit 1 if stderr
-stalls. Health, SMTP outcomes and capacity release do not depend on stdout
+After the drain, the relay attempts any final service error before the log
+summary, within a single 100 ms stderr reporting budget. Listener failures
+still exit 1 if stderr stalls. Health, SMTP outcomes and capacity release do not depend on stdout
 progress. If the log writer thread cannot start, the relay reports a fixed
 startup failure on stderr and exits 1 before creating listeners. The startup
 log record is best effort.

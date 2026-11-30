@@ -404,9 +404,10 @@ during encoding, and queue saturation drops the newest record. Shutdown drains
 for at most one second after requests finish, so a stalled sink may lose records,
 including startup. The relay attempts to report an unconfirmed log drain when
 the deadline expires or the writer exits unexpectedly, with a distinct
-diagnostic for each. The log summary and any final service error share a
-100 ms stderr reporting budget. Health and delivery never wait for stdout. See
-[architecture](docs/architecture.md) for ownership and drain details.
+diagnostic for each. The relay attempts any final service error before the log
+summary. Both share a 100 ms stderr reporting budget. Health and delivery never
+wait for stdout. See [architecture](docs/architecture.md) for ownership and
+drain details.
 
 ## Multipart completion
 

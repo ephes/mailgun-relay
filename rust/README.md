@@ -305,8 +305,8 @@ excluded. If the drain deadline expires, the summary includes
 shutdown callers and the summary includes
 `log drain unconfirmed (writer exited unexpectedly)`. Both diagnostics can
 appear with zero observed losses. Delivery of pending records is unknown.
-Shutdown waits at most 100 ms total for the summary and any final service
-error on stderr.
+Shutdown attempts any final service error before the log summary and waits
+at most 100 ms total for stderr reporting.
 On SIGTERM or SIGINT, the relay stops all listeners and waits for in-flight
 requests, including submissions whose clients disconnected. The relay then
 closes log admission before waiting up to one second for accepted records to

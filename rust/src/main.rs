@@ -135,7 +135,7 @@ fn serve_with(
     } else {
         ExitCode::FAILURE
     };
-    report_shutdown(summary, result.err(), write_diagnostic);
+    report_shutdown(result.err(), summary, write_diagnostic);
     exit
 }
 
@@ -169,8 +169,8 @@ fn log_shutdown_summary(logger: &Logger, budget: Duration) -> Option<String> {
 }
 
 fn report_shutdown(
-    summary: Option<String>,
     service_error: Option<String>,
+    summary: Option<String>,
     write_diagnostic: impl Fn(&str) + Send + 'static,
 ) {
     if summary.is_none() && service_error.is_none() {
@@ -179,7 +179,7 @@ fn report_shutdown(
     // Stderr can share the same stalled destination as stdout.
     let (done, finished) = mpsc::channel();
     let _ = std::thread::Builder::new().spawn(move || {
-        for message in [summary, service_error].into_iter().flatten() {
+        for message in [service_error, summary].into_iter().flatten() {
             write_diagnostic(&message);
         }
         let _ = done.send(());
@@ -458,14 +458,18 @@ mod shutdown_tests {
     use tokio::sync::oneshot;
 
     #[test]
-    fn listener_failure_exits_while_terminal_diagnostic_is_blocked() {
+    fn listener_failure_precedes_log_loss_summary_when_stderr_is_blocked() {
         let (writing, diagnostic) = mpsc::channel();
-        let (release, released) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
         let (done, finished) = mpsc::channel();
         let service = std::thread::spawn(move || {
             let exit = serve_with(
-                || Ok(Logger::capturing(Level::Info).0),
-                |_| {
+                || Logger::new(Level::Info),
+                |logger| {
+                    let fields =
+                        serde_json::json!({"oversized": "x".repeat(log::MAX_LOG_RECORD_BYTES)});
+                    logger.emit(Level::Info, SERVICE_LOGGER, "oversized", &fields);
+                    assert_eq!(logger.losses().encoding, 1);
                     tokio::runtime::Builder::new_current_thread()
                         .build()
                         .unwrap()
@@ -492,15 +496,19 @@ mod shutdown_tests {
             done.send(exit).unwrap();
         });
         let message = diagnostic.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(message.starts_with("server stopped: "), "{message}");
-        assert!(message.contains("scripted listener failure"), "{message}");
         let exit = finished.recv_timeout(Duration::from_secs(1));
-        let _ = release.send(());
+        drop(release);
         assert_eq!(
             exit.expect("service waited for the blocked terminal diagnostic"),
             ExitCode::FAILURE
         );
         service.join().unwrap();
+        assert!(message.starts_with("server stopped: "), "{message}");
+        assert!(message.contains("scripted listener failure"), "{message}");
+        assert_eq!(
+            diagnostic.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "log records lost: encoding=1 queue_full=0 queue_unavailable=0 sink_io=0"
+        );
     }
 
     #[tokio::test]
