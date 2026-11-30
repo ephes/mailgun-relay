@@ -63,7 +63,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from email.errors import MessageError
@@ -1057,29 +1057,48 @@ def run_targets(args: argparse.Namespace, cases: list[corpus.Case], report: Repo
         run_cases(targets[0], targets[1], cases, report, counter, args.verbose)
 
 
-class ReportDurabilityError(OSError):
-    """The new receipt is visible, but its directory entry may not survive a crash."""
+class ReportPublicationError(OSError):
+    """A report operation failed, with the publication status in the diagnostic."""
+
+
+@contextmanager
+def _close_report_resource(close: Callable[[], None], resource: str) -> Iterator[None]:
+    try:
+        yield
+    except BaseException as failure:
+        try:
+            close()
+        except BaseException as cleanup:
+            failure.add_note(f"{resource} close also failed ({type(cleanup).__name__})")
+        raise
+    else:
+        close()
 
 
 def publish_report(path: Path, detail: dict[str, Any]) -> None:
     """Sync the complete receipt before replacement, then sync its directory."""
     serialized = json.dumps(detail, indent=2, ensure_ascii=False) + "\n"
     temporary: Path | None = None
+    phase = "create report stage"
+    committed = synced = False
     try:
-        with tempfile.NamedTemporaryFile(
+        stream = tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
             dir=path.parent,
             prefix=f".{path.name}.",
             suffix=".tmp",
             delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
+        )
+        temporary = Path(stream.name)
+        with _close_report_resource(stream.close, "report stage"):
+            phase = "write report stage"
             if stream.write(serialized) != len(serialized):
                 raise OSError("short parity report write")
             stream.flush()
             # mkstemp creates 0600; keep the previous receipt's mode, or the
             # umask-derived mode a plain write would have used.
+            phase = "set report stage mode"
             try:
                 mode = stat.S_IMODE(path.stat().st_mode)
             except FileNotFoundError:
@@ -1087,21 +1106,39 @@ def publish_report(path: Path, detail: dict[str, Any]) -> None:
                 os.umask(umask)
                 mode = 0o666 & ~umask
             os.fchmod(stream.fileno(), mode)
+            phase = "sync report stage"
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        temporary = None
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            phase = "close report stage"
 
-    try:
+        phase = "replace report"
+        os.replace(temporary, path)
+        committed = True
+
+        phase = "open report directory"
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
+        with _close_report_resource(lambda: os.close(directory), "report directory"):
+            phase = "sync report directory"
             os.fsync(directory)
-        finally:
-            os.close(directory)
-    except OSError as exc:
-        raise ReportDurabilityError(f"could not sync {path.parent}: {exc}") from exc
+            synced = True
+            phase = "close report directory"
+    except BaseException as exc:
+        if temporary is not None and not committed:
+            try:
+                temporary.unlink(missing_ok=True)
+            except BaseException:
+                exc.add_note(f"could not unlink retained report stage {temporary}")
+        if not isinstance(exc, OSError):
+            raise
+        if not committed:
+            outcome = "report publication failed"
+        elif not synced:
+            outcome = "report published with durability uncertain"
+        else:
+            outcome = "report published and synced"
+        error = ReportPublicationError(f"{outcome}: {phase}: {exc}")
+        for note in getattr(exc, "__notes__", ()):
+            error.add_note(note)
+        raise error from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1173,11 +1210,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         try:
             publish_report(args.report, detail)
-        except ReportDurabilityError as exc:
-            print(f"report published with durability uncertain: {exc}", file=sys.stderr)
-            return 1
-        except OSError as exc:
-            print(f"report publication failed: {exc}", file=sys.stderr)
+        except ReportPublicationError as exc:
+            print(exc, *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
             return 1
     return 1 if report.failures else 0
 

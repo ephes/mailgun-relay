@@ -919,7 +919,7 @@ def _record_one_case(args: Any, cases: list[corpus.Case], report: run_parity.Rep
 
 
 @pytest.mark.parametrize(
-    "fault", ["short-write", "write", "interrupt", "flush", "fsync", "replace"]
+    "fault", ["short-write", "write", "write-and-close", "interrupt", "flush", "fsync", "replace"]
 )
 def test_report_publication_failure_preserves_previous_json(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], fault: str
@@ -940,18 +940,24 @@ def test_report_publication_failure_preserves_previous_json(
         def __enter__(self) -> Any:
             return self
 
-        def __exit__(self, *args: Any) -> Any:
-            return self.stream.__exit__(*args)
+        def __exit__(self, *args: Any) -> None:
+            self.close()
+
+        def close(self) -> None:
+            if not self.stream.closed:
+                self.stream.close()
+                if fault == "write-and-close":
+                    raise OSError("injected stage close failure")
 
         def __getattr__(self, name: str) -> Any:
             return getattr(self.stream, name)
 
         def write(self, data: str) -> int:
-            if fault in ("short-write", "write", "interrupt"):
+            if fault in ("short-write", "write", "write-and-close", "interrupt"):
                 written: int = self.stream.write(data[: len(data) // 2])
                 if fault == "interrupt":
                     raise KeyboardInterrupt
-                if fault == "write":
+                if fault in ("write", "write-and-close"):
                     raise OSError("injected write failure")
                 return written
             result: int = self.stream.write(data)
@@ -963,7 +969,8 @@ def test_report_publication_failure_preserves_previous_json(
             self.stream.flush()
 
     def open_file(*args: Any, **kwargs: Any) -> Any:
-        return FaultyFile(original_open(*args, **kwargs))
+        stream = original_open(*args, **kwargs)
+        return FaultyFile(stream) if kwargs.get("opener") is not None else stream
 
     def fail(*args: Any, **kwargs: Any) -> None:
         raise OSError(f"injected {fault} failure")
@@ -980,7 +987,11 @@ def test_report_publication_failure_preserves_previous_json(
     assert report.read_text() == previous
     assert list(tmp_path.iterdir()) == [report]
     if fault != "interrupt":
-        assert "report publication failed" in capsys.readouterr().err
+        diagnostic = capsys.readouterr().err.splitlines()
+        assert "report publication failed" in diagnostic[0]
+        if fault == "write-and-close":
+            assert "injected write failure" in diagnostic[0]
+            assert "report stage close also failed" in "\n".join(diagnostic[1:])
 
 
 def test_report_directory_sync_failure_preserves_published_receipt(
@@ -1003,6 +1014,85 @@ def test_report_directory_sync_failure_preserves_published_receipt(
     monkeypatch.setattr(os, "fsync", fsync)
     assert run_parity.main(["--report", str(report)]) == 1
     assert "report published with durability uncertain" in capsys.readouterr().err
+    assert json.loads(report.read_text())["failed"] == 0
+    assert list(tmp_path.iterdir()) == [report]
+
+
+def test_report_replace_failure_survives_failed_stage_retirement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+
+    report = tmp_path / "report.json"
+    report.write_text('{"previous":true}\n')
+    stages: list[Path] = []
+
+    def replace(source: Path, destination: Path) -> None:
+        assert destination == report
+        stages.append(source)
+        raise OSError("injected replace failure")
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        assert path == stages[0]
+        assert missing_ok
+        raise OSError("injected unlink failure")
+
+    monkeypatch.setattr(run_parity, "run_local", _record_one_case)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        patch.setattr(Path, "unlink", unlink)
+        assert run_parity.main(["--report", str(report)]) == 1
+
+    diagnostic = capsys.readouterr().err.splitlines()
+    assert "report publication failed" in diagnostic[0]
+    assert "injected replace failure" in diagnostic[0]
+    assert str(stages[0]) in "\n".join(diagnostic[1:])
+    assert '"failed"' not in "\n".join(diagnostic)
+    assert json.loads(report.read_text()) == {"previous": True}
+    assert json.loads(stages[0].read_text())["failed"] == 0
+
+
+@pytest.mark.parametrize("sync_fails", [True, False])
+def test_report_directory_close_preserves_publication_status(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    sync_fails: bool,
+) -> None:
+    import os
+    import stat
+
+    report = tmp_path / "report.json"
+    directory: int | None = None
+    original_fsync, original_close = os.fsync, os.close
+
+    def fsync(fd: int) -> None:
+        nonlocal directory
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            directory = fd
+            if sync_fails:
+                raise OSError("injected directory sync failure")
+        original_fsync(fd)
+
+    def close(fd: int) -> None:
+        original_close(fd)
+        if fd == directory:
+            raise OSError("injected directory close failure")
+
+    monkeypatch.setattr(run_parity, "run_local", _record_one_case)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        patch.setattr(os, "close", close)
+        assert run_parity.main(["--report", str(report)]) == 1
+
+    diagnostic = capsys.readouterr().err.splitlines()
+    if sync_fails:
+        assert "report published with durability uncertain" in diagnostic[0]
+        assert "injected directory sync failure" in diagnostic[0]
+        assert "directory close also failed" in "\n".join(diagnostic[1:])
+    else:
+        assert "report published and synced" in diagnostic[0]
+        assert "injected directory close failure" in diagnostic[0]
     assert json.loads(report.read_text())["failed"] == 0
     assert list(tmp_path.iterdir()) == [report]
 

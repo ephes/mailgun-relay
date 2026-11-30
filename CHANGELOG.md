@@ -66,6 +66,9 @@ All notable changes to mailgun-relay are documented here.
 
 ### Parity harness
 
+- Preserve the first report publication failure through cleanup and report
+  whether the receipt was replaced, whether its directory was synced, and the
+  path of any retained stage.
 - Bound log lines and marker windows, reporting incomplete capture on overflow
   and resuming collection after the next expected marker.
 - Report invalid HTTP 200 queue receipts as case failures when SMTP captured

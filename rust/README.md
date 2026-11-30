@@ -450,12 +450,15 @@ cases exits nonzero before starting relays or reading capture files. The explici
 sibling temporary file, flushes and fsyncs it, then atomically replaces FILE
 and fsyncs the parent directory. The replacement keeps the previous report's
 permission bits, or the umask-derived mode for a new report.
-Failures before replacement return nonzero with a publication error, preserve
-the previous report and remove the temporary file during ordinary unwinding.
-A directory sync failure after replacement also returns nonzero and reports
-that the receipt was published with uncertain durability. The complete new
-receipt stays visible. Abrupt process termination can leave a sibling temporary
-file but cannot publish partial JSON to FILE.
+Failures before replacement return nonzero and preserve the previous report.
+The diagnostic identifies the first failed phase and gives the path of any
+stage that could not be removed, without printing its data. After replacement,
+a directory open or sync failure returns nonzero with the complete receipt
+visible and its durability uncertain. If only directory close fails after a
+successful sync, the diagnostic reports the receipt as published and synced.
+Secondary cleanup failures leave the original failure in the diagnostic.
+Abrupt process termination can leave a sibling temporary file. FILE is
+replaced only with a complete receipt.
 
 ## Layout
 
