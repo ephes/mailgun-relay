@@ -12,7 +12,7 @@ contract says (``handoff/parity-contract.md``, PLAN.md 2):
 - status; the contract headers ``www-authenticate``, ``allow``,
   ``location`` and the JSON content type; the JSON keys, the ``Queued``
   message and the texts PLAN.md 2.2 keeps verbatim;
-- whether an SMTP session happened, TLS, login, ``MAIL FROM``, every
+- whether an SMTP session happened, TLS, login identity, ``MAIL FROM``, every
   ``RCPT TO`` with its reply and the recipients the message was sent for;
 - the message as a receiver's parser reads it (``semantic.py``): decoded
   headers, no Bcc, the MIME tree with decoded bodies and parts; the
@@ -540,8 +540,10 @@ def _compare_smtp(py: Outcome, rs: Outcome) -> list[str]:
         for key in ("tls", "mail_from", "rcpt", "data_for"):
             if p[key] != r[key]:
                 diffs.append(f"SMTP {key}: {p[key]!r} vs {r[key]!r}")
-        if (p["auth_user"] is None) != (r["auth_user"] is None):
-            diffs.append(f"SMTP login: {p['auth_user']!r} vs {r['auth_user']!r}")
+        if p["auth_user"] != r["auth_user"]:
+            diffs.append("SMTP login: identities differ")
+        elif p["auth_user"] is not None and p["auth_user"] != corpus.SMTP_FIXTURE_USER:
+            diffs.append("SMTP login: unexpected fixture identity")
         if (p["message"] is None) != (r["message"] is None):
             diffs.append("SMTP message sent by one side only")
         elif p["message"] is not None:

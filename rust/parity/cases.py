@@ -27,6 +27,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 # ------------------------------------------------------------------ secrets
 
+SMTP_FIXTURE_USER = "mailgun-relay@xn--wersdrfer-47a.de"
 WD = "wersdoerfer.de"
 MG = "mg.wersdoerfer.de"
 DJANGO = "jochen-django@wersdoerfer.de"
@@ -78,7 +79,7 @@ def token(label: str) -> str:
 def secrets_yaml() -> str:
     import hashlib
 
-    lines = ["smtp:", "  username: mailgun-relay@xn--wersdrfer-47a.de", "  password: parity-smtp"]
+    lines = ["smtp:", f"  username: {SMTP_FIXTURE_USER}", "  password: parity-smtp"]
     lines.append("tokens:")
     for label, mailgun, from_domains, addresses in POLICIES:
         digest = hashlib.sha256(token(label).encode()).hexdigest()

@@ -1153,7 +1153,9 @@ the runner's `python3`):
   a case that stops testing what it says fails); contract headers
   (`www-authenticate`, `allow`, `location`) and the JSON content type; JSON
   keys, the `Queued` message, the texts 2.2 keeps verbatim, no Anymail
-  special string; the number of SMTP sessions, TLS, login, `MAIL FROM`,
+  special string; the number of SMTP sessions, TLS, and login identity
+  (both absent or both equal to the synthetic username in the test secrets,
+  with value-free mismatch diagnostics); `MAIL FROM`,
   the ordered `RCPT TO` list with reply codes (A-label normalised, D-2),
   who the message was sent for; DATA parsed for both with Python
   `email.message_from_bytes(policy=default)` into the semantic view of

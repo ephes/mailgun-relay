@@ -393,6 +393,9 @@ capture counts, and the harness runs the remaining cases.
 An HTTP 200 paired with a captured message requires a JSON object with a
 string `id` before the harness compares it with the MIME Message-ID. An
 invalid queue receipt fails that case and the remaining cases still run.
+In matched SMTP sessions, successful logins must use the same synthetic
+identity from the test secrets. Two sessions without a login still match.
+Login mismatch diagnostics omit credential values.
 Expected differences name their entry of PLAN.md section 3; any other
 difference fails. A difference that keeps the status pins both differing values
 and compares the rest of the case in full. From the repository root:

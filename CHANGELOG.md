@@ -68,6 +68,8 @@ All notable changes to mailgun-relay are documented here.
 
 - Report invalid HTTP 200 queue receipts as case failures when SMTP captured
   a message, and continue with later cases.
+- Require both SMTP logins to match the synthetic fixture identity and omit
+  credential values from mismatch diagnostics.
 - Retire the first SMTP fixture PKI generation if publication fails and
   confirm the parent directory sync before reusing fixture material.
 - Sync SMTP fixture PKI rollback and preserve publication errors with

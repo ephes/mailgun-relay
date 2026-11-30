@@ -107,7 +107,7 @@ def _outcome() -> run_parity.Outcome:
         "state": "closed",
         "tls": True,
         "commands": [],
-        "auth_user": "relay",
+        "auth_user": corpus.SMTP_FIXTURE_USER,
         "mail_from": "relay@example.org",
         "rcpt": [["b@example.org", 250]],
         "data_for": ["b@example.org"],
@@ -140,6 +140,29 @@ def _set_message(outcome: run_parity.Outcome, old: bytes, new: bytes) -> None:
 
 def test_identical_outcomes_pass() -> None:
     assert _differences(lambda rust: None) == []
+
+
+@pytest.mark.parametrize(
+    ("py_user", "rs_user", "expected"),
+    [
+        ("synthetic-python", "synthetic-rust", ["SMTP login: identities differ"]),
+        ("synthetic-same", "synthetic-same", ["SMTP login: unexpected fixture identity"]),
+        (corpus.SMTP_FIXTURE_USER, corpus.SMTP_FIXTURE_USER, []),
+        (None, None, []),
+    ],
+)
+def test_compares_synthetic_smtp_login_identities(
+    py_user: str | None, rs_user: str | None, expected: list[str]
+) -> None:
+    case = corpus.Case("login", corpus.Request(), 200)
+    py, rs = _outcome(), _outcome()
+    py.sessions[0]["auth_user"] = py_user
+    rs.sessions[0]["auth_user"] = rs_user
+
+    diffs, divergence = run_parity.compare(case, py, rs)
+
+    assert diffs == expected
+    assert divergence is None
 
 
 def test_mime_comparison_catches_content_type_filename_without_disposition() -> None:
