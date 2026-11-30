@@ -384,11 +384,15 @@ def test_dechunk_many_small_chunks_without_copying_the_unread_suffix() -> None:
 
 def test_log_tail_splits_records_at_markers() -> None:
     tail = run_parity.LogTail()
+    tail.expect_marker(1)
     for line in ['{"event":"request","n":1}', "not json", '{"path_domain":"marker-1.parity"}']:
         tail.feed(line)
-    tail.feed('{"path_domain":"marker-2.parity"}')
+    tail.feed('{"event":"request","n":2}')
     assert tail.until_marker(1) == [{"event": "request", "n": 1}]
-    assert tail.until_marker(2) == []
+    tail.expect_marker(2)
+    tail.feed('{"path_domain":"marker-2.parity"}')
+    assert tail.until_marker(2) == [{"event": "request", "n": 2}]
+    tail.expect_marker(3)
     assert tail.until_marker(3, timeout=0.05) is None
 
 
@@ -396,29 +400,70 @@ def test_log_tail_retires_only_consumed_records_and_bounds_diagnostics() -> None
     tail = run_parity.LogTail()
     for n in range(1001):
         tail.feed(json.dumps({"event": "first", "n": n}))
+        tail.expect_marker(n)
         tail.feed(json.dumps({"event": "second", "n": n}))
         tail.feed(json.dumps({"path_domain": run_parity.marker_domain(n)}))
-        if n:
-            assert tail.until_marker(n - 1, timeout=0) == [
-                {"event": "first", "n": n - 1},
-                {"event": "second", "n": n - 1},
-            ]
-    assert tail.records == [
-        {"event": "first", "n": 1000},
-        {"event": "second", "n": 1000},
-        {"path_domain": run_parity.marker_domain(1000)},
-    ]
-    assert tail.until_marker(1000, timeout=0) == [
-        {"event": "first", "n": 1000},
-        {"event": "second", "n": 1000},
-    ]
-    assert tail.records == []
+        assert tail.until_marker(n, timeout=0) == [
+            {"event": "first", "n": n},
+            {"event": "second", "n": n},
+        ]
+        assert tail.records == []
     for line in ("older", "startup details", "another diagnostic", "most recent"):
         tail.feed(line)
     assert len(tail.lines) == 3
     err = run_parity.StartError("rust", 1, tail.recent_lines())
     assert "older" not in str(err)
     assert "['startup details', 'another diagnostic', 'most recent']" in str(err)
+
+
+@pytest.mark.parametrize(
+    ("noise", "expected"),
+    [
+        (b"x" * (64 * 1024 + 1) + b"\n", "line exceeds"),
+        (b'{"event":"unrelated"}\n' * 257, "window exceeds"),
+    ],
+    ids=["split-line", "record-count"],
+)
+def test_log_capture_overflow_recovers_at_expected_marker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, noise: bytes, expected: str
+) -> None:
+    path = tmp_path / "relay.log"
+    path.touch()
+    tail = run_parity.LogTail()
+    target = run_parity.Target("synthetic", ("127.0.0.1", 1), log=tail)
+    case = corpus.request_cases()[0]
+
+    def exchange(address: tuple[str, int], pieces: list[bytes]) -> run_parity.Response:
+        with path.open("ab") as stream:
+            if pieces == [run_parity.marker_request(1)]:
+                stream.write(noise)
+                stream.write(b'{"path_domain":"marker-999.parity"}\n')
+                stream.write(b'{"event":"discarded"}\n')
+                stream.write(b'{"path_domain":"marker-1.parity"}\n')
+                stream.write(b'{"event":"first"}\n')
+            elif pieces == [run_parity.marker_request(2)]:
+                stream.write(b'{"event":"second"}\n')
+                stream.write(b'{"path_domain":"marker-2.parity"}\n')
+        return run_parity.Response(401, {}, b"")
+
+    monkeypatch.setattr(run_parity, "exchange", exchange)
+    with tail.follow_file(path):
+        with pytest.raises(RuntimeError, match=rf"synthetic:.*{expected}"):
+            run_parity.run_case(target, case, 1)
+        assert run_parity.run_case(target, case, 2).records == [
+            {"event": "first"},
+            {"event": "second"},
+        ]
+
+
+def test_log_capture_reports_overflow_when_marker_is_missing() -> None:
+    tail = run_parity.LogTail()
+    tail.expect_marker(1)
+    for _ in range(300):
+        tail.feed('{"event":"unrelated"}')
+    with pytest.raises(RuntimeError, match="window exceeds"):
+        tail.until_marker(1, timeout=0)
+    assert len(tail.records) <= 256
 
 
 def test_corpus_covers_the_s6_requirements() -> None:
@@ -1156,9 +1201,9 @@ def test_target_log_offset_is_set_before_follower_runs(
     def delayed_thread(**kwargs: Any) -> threading.Thread:
         pump = kwargs.pop("target")
 
-        def delayed_pump() -> None:
+        def delayed_pump(*args: Any) -> None:
             if release.wait(2):
-                pump()
+                pump(*args)
 
         return thread(target=delayed_pump, **kwargs)
 
@@ -1173,6 +1218,9 @@ def test_target_log_offset_is_set_before_follower_runs(
         verbose: bool,
     ) -> None:
         marker = run_parity.marker_domain(counter[0])
+        for target in (py, rs):
+            assert target.log is not None
+            target.log.expect_marker(counter[0])
         for path in logs:
             with path.open("a") as stream:
                 stream.write('{"event":"request"}\n')

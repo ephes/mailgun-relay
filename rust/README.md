@@ -432,9 +432,12 @@ HOST:PORT --certs DIR --record-dir DIR`) and whose secrets come from
 `run_parity.py --write-secrets PATH` (the shadow of PLAN.md 10.1).
 When `--logs` is supplied, the harness opens both files and starts following
 from their initial end offsets before sending requests. An open or seek failure
-stops setup with the target and log path in the diagnostic. The harness
-discards records through each consumed marker and keeps later records for the
-next case. Startup failures show the three most recent raw log lines.
+stops setup with the target and log path in the diagnostic. For both file and
+process logs, the harness allows up to 64 KiB per line (excluding the newline)
+and 256 JSON object records per marker window. Overflow fails the affected
+capture with a limit diagnostic, even if the marker never arrives. Capture
+resumes after the next expected marker establishes a boundary, with subsequent
+records kept in order. Startup diagnostics retain up to three bounded raw lines.
 
 Verification requires at least one runnable request case. A misspelled filter,
 a startup-only filter, or a `--targets` subset consisting entirely of unsupported

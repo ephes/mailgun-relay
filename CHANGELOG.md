@@ -66,6 +66,8 @@ All notable changes to mailgun-relay are documented here.
 
 ### Parity harness
 
+- Bound log lines and marker windows, reporting incomplete capture on overflow
+  and resuming collection after the next expected marker.
 - Report invalid HTTP 200 queue receipts as case failures when SMTP captured
   a message, and continue with later cases.
 - Require both SMTP logins to match the synthetic fixture identity and omit

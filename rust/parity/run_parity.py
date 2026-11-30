@@ -81,6 +81,8 @@ HOST_HEADER = "relay.parity.test"
 MAX_RESPONSE_HEADER_BYTES = 64 * 1024
 # Includes wire framing for chunked responses. Relay replies are small JSON.
 MAX_RESPONSE_BODY_BYTES = 1024 * 1024
+MAX_LOG_LINE_BYTES = 64 * 1024
+MAX_LOG_WINDOW_RECORDS = 256
 # Texts PLAN.md 2.2 keeps verbatim; other error texts are free.
 KEPT_TEXTS = {
     "Unauthorized",
@@ -293,48 +295,78 @@ class LogTail:
         self.records: list[dict[str, Any]] = []
         self.lines: deque[str] = deque(maxlen=3)
         self.cond = threading.Condition()
+        self._marker: str | None = None
+        self._window: list[dict[str, Any]] | str | None = None
+        self._loss: str | None = None
 
     def recent_lines(self) -> list[str]:
         with self.cond:
             return list(self.lines)
+
+    def expect_marker(self, n: int) -> None:
+        with self.cond:
+            self._marker = marker_domain(n)
+            self._window = None
 
     def feed(self, line: str) -> None:
         with self.cond:
             self.lines.append(line)
             try:
                 record = json.loads(line)
-            except ValueError:
-                record = None
-            if isinstance(record, dict):
-                self.records.append(record)
+            except (ValueError, RecursionError):
+                return
+            if not isinstance(record, dict):
+                return
+            if self._marker is not None and record.get("path_domain") == self._marker:
+                self._window = self._loss if self._loss is not None else self.records
+                self._marker = None
+                self.records = []
+                self._loss = None
+            elif self._loss is None:
+                if len(self.records) == MAX_LOG_WINDOW_RECORDS:
+                    self._loss = f"log window exceeds {MAX_LOG_WINDOW_RECORDS} records"
+                else:
+                    self.records.append(record)
             self.cond.notify_all()
 
-    def follow_pipe(self, stream: Any) -> None:
-        def pump() -> None:
-            for raw in stream:
-                self.feed(raw.decode("utf-8", "replace").rstrip("\n"))
+    def _pump(self, stream: IO[bytes], stopped: threading.Event | None = None) -> None:
+        pending = bytearray()
+        dropping = False
+        while stopped is None or not stopped.is_set():
+            chunk = stream.readline(MAX_LOG_LINE_BYTES + 1)
+            if not chunk:
+                if stopped is None:
+                    if pending:
+                        self.feed(pending.decode("utf-8", "replace"))
+                    return
+                stopped.wait(0.05)
+                continue
+            complete = chunk.endswith(b"\n")
+            if not dropping:
+                data = chunk[:-1] if complete else chunk
+                if len(pending) + len(data) > MAX_LOG_LINE_BYTES:
+                    with self.cond:
+                        if self._loss is None:
+                            self._loss = f"log line exceeds {MAX_LOG_LINE_BYTES} bytes"
+                    pending.clear()
+                    dropping = True
+                else:
+                    pending.extend(data)
+                    if complete:
+                        self.feed(pending.decode("utf-8", "replace"))
+                        pending.clear()
+            if complete:
+                dropping = False
 
-        threading.Thread(target=pump, daemon=True).start()
+    def follow_pipe(self, stream: IO[bytes]) -> None:
+        threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
 
     @contextmanager
     def follow_file(self, path: Path) -> Iterator[None]:
         stopped = threading.Event()
         with path.open("rb") as stream:
             stream.seek(0, os.SEEK_END)
-
-            def pump() -> None:
-                buffer = b""
-                while not stopped.is_set():
-                    chunk = stream.readline()
-                    if not chunk:
-                        stopped.wait(0.05)
-                        continue
-                    buffer += chunk
-                    if buffer.endswith(b"\n"):
-                        self.feed(buffer.decode("utf-8", "replace").rstrip("\n"))
-                        buffer = b""
-
-            worker = threading.Thread(target=pump, daemon=True)
+            worker = threading.Thread(target=self._pump, args=(stream, stopped), daemon=True)
             worker.start()
             try:
                 yield
@@ -356,15 +388,19 @@ class LogTail:
 
     def until_marker(self, n: int, timeout: float = 10) -> list[dict[str, Any]] | None:
         """The records since the last marker, up to marker ``n``."""
-        domain = marker_domain(n)
         with self.cond:
-            found = self.wait(lambda r: r.get("path_domain") == domain, timeout)
-            if found is None:
-                return None
-            index = self.records.index(found)
-            records = self.records[:index]
-            del self.records[: index + 1]
-            return records
+            self.cond.wait_for(lambda: self._window is not None, timeout)
+            if isinstance(self._window, list):
+                records, self._window = self._window, None
+                return records
+            loss = self._window if self._window is not None else self._loss
+            if loss is not None:
+                self._window = None
+                raise RuntimeError(f"log capture failed at marker {n}: {loss}")
+            # Without this boundary, the pending records cannot be attributed
+            # to the next case. A late marker can still restore the boundary.
+            self._loss = f"no record for marker {n}"
+            return None
 
 
 # ------------------------------------------------------------------ targets
@@ -442,8 +478,12 @@ def run_case(target: Target, case: corpus.Case, n: int) -> Outcome:
     sessions = target.sessions()
     records = None
     if target.log is not None:
+        target.log.expect_marker(n)
         exchange(target.address, [marker_request(n)])
-        records = target.log.until_marker(n)
+        try:
+            records = target.log.until_marker(n)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{target.name}: {exc}") from exc
         if records is None:
             raise RuntimeError(f"{target.name}: no record for marker {n}")
     return Outcome(response, sessions, records)
