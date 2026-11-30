@@ -610,9 +610,10 @@ update/restart; no deployment is part of this change.
 
 ## Bounded custom CA loading and HTTP framing
 
-Rust opens `SMTP_CA_FILE` once with nonblocking I/O, requires that descriptor to
-be a regular file, and reads at most 1 MiB (1,048,576 bytes), including growth
-after inspection. It checks the opened descriptor's modification time and
+Rust opens `SMTP_CA_FILE` once with nonblocking I/O and checks that the opened
+descriptor is a regular file no larger than 1 MiB (1,048,576 bytes) before
+reading. The bounded reader uses at most one extra byte to detect growth beyond
+the limit. Rust checks the opened descriptor's modification time and
 length before and after the read and verifies the final length against the byte
 count. Startup and `--check-config` refuse bundles with detected changes before
 PEM parsing, and refuse nonregular or oversized bundles before binding or SMTP

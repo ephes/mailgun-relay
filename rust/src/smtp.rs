@@ -134,8 +134,8 @@ fn tls_parameters(settings: &Settings) -> Result<Option<TlsParameters>, ConfigEr
     Ok(settings.smtp_starttls.then_some(parameters))
 }
 
-/// A generous bound for custom root bundles, enforced on the read itself so
-/// growth after inspection cannot bypass it. CA symlinks remain supported.
+/// A generous bound for custom root bundles, enforced before and during the
+/// read so growth after inspection cannot bypass it. CA symlinks remain supported.
 const MAX_CA_BYTES: u64 = 1_048_576;
 
 fn read_ca_bundle(path: &str) -> Result<Vec<u8>, String> {
@@ -158,6 +158,9 @@ fn read_opened_ca(
     if !before.is_file() {
         return Err("CA bundle must be a regular file".to_owned());
     }
+    if before.len() > MAX_CA_BYTES {
+        return Err(format!("CA bundle exceeds {MAX_CA_BYTES} bytes"));
+    }
     let modified = before.modified().map_err(inspect_error)?;
     let bytes = read(&file)?;
     let after = file.metadata().map_err(inspect_error)?;
@@ -177,7 +180,7 @@ fn read_ca_bytes(file: impl Read) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| format!("cannot read CA bundle: {}", error.kind()))?;
     if bytes.len() as u64 > MAX_CA_BYTES {
-        return Err("CA bundle exceeds 1048576 bytes".to_owned());
+        return Err(format!("CA bundle exceeds {MAX_CA_BYTES} bytes"));
     }
     Ok(bytes)
 }

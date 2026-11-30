@@ -27,6 +27,7 @@ All notable changes to mailgun-relay are documented here.
 
 ### Rust relay
 
+- Reject custom SMTP CA files larger than 1 MiB before reading their contents.
 - Attempt and flush a newline after a failed final log write during shutdown
   so a later process can append independently framed records. Count final
   separator write or flush failures within the existing bounded drain.

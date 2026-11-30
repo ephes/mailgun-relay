@@ -839,6 +839,30 @@ async fn inbound_wire_bytes_stop_exactly_at_ceiling() {
 }
 
 #[test]
+fn ca_read_rejects_an_oversized_file_before_reading() {
+    let file = tempfile::tempfile().unwrap();
+    file.set_len(MAX_CA_BYTES + 1).unwrap();
+
+    let result = read_opened_ca(file, |_| panic!("oversized bundle reached the reader"));
+
+    assert_eq!(result.unwrap_err(), "CA bundle exceeds 1048576 bytes");
+}
+
+#[test]
+fn ca_read_rejects_an_admitted_file_that_grows_past_the_limit() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    file.as_file().set_len(MAX_CA_BYTES).unwrap();
+    let opened = std::fs::File::open(file.path()).unwrap();
+
+    let result = read_opened_ca(opened, |opened| {
+        file.as_file().set_len(MAX_CA_BYTES + 1).unwrap();
+        read_ca_bytes(opened)
+    });
+
+    assert_eq!(result.unwrap_err(), "CA bundle exceeds 1048576 bytes");
+}
+
+#[test]
 fn ca_read_bounds_a_growing_source_and_accepts_the_limit() {
     // Metadata can become stale: simulate an endless producer at the read
     // boundary, without a timing-dependent file-growth race.
