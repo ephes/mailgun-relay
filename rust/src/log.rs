@@ -62,6 +62,8 @@ struct Writer {
     sender: Mutex<Option<mpsc::SyncSender<Box<[u8]>>>>,
     finished: Arc<WriterCompletion>,
     losses: Arc<LossCounters>,
+    #[cfg(test)]
+    pause_before_refusal_count: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
 type WriterCompletion = (Mutex<Option<DrainOutcome>>, Condvar);
@@ -137,6 +139,8 @@ impl Writer {
             sender: Mutex::new(Some(sender)),
             finished,
             losses,
+            #[cfg(test)]
+            pause_before_refusal_count: Mutex::new(None),
         })
     }
 
@@ -146,19 +150,24 @@ impl Writer {
             self.losses.encoding.fetch_add(1, Ordering::Relaxed);
             return false;
         }
-        let result = {
-            let sender = self.sender.lock().unwrap_or_else(|e| e.into_inner());
-            match sender.as_ref() {
-                Some(sender) => sender.try_send(line),
-                None => Err(mpsc::TrySendError::Disconnected(line)),
-            }
+        // Account for refusals before shutdown can detach the sender.
+        let sender = self.sender.lock().unwrap_or_else(|e| e.into_inner());
+        let result = match sender.as_ref() {
+            Some(sender) => sender.try_send(line),
+            None => Err(mpsc::TrySendError::Disconnected(line)),
         };
         let counter = match result {
             Ok(()) => return true,
             Err(mpsc::TrySendError::Full(_)) => &self.losses.queue_full,
             Err(mpsc::TrySendError::Disconnected(_)) => &self.losses.queue_unavailable,
         };
+        #[cfg(test)]
+        if let Some((paused, resume)) = self.pause_before_refusal_count.lock().unwrap().take() {
+            paused.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
         counter.fetch_add(1, Ordering::Relaxed);
+        drop(sender); // Release admission before dropping the refused record.
         false
     }
 
@@ -402,6 +411,59 @@ mod tests {
         release_tx.send(()).unwrap();
         writer.shutdown(Duration::from_secs(2));
         assert_eq!(*lines.lock().unwrap(), [vec![1], vec![2], vec![3]]);
+    }
+
+    #[test]
+    fn drain_summary_includes_refusal_at_queue_admission_boundary() {
+        let (writer_task, take_task) = mpsc::channel();
+        let writer = Arc::new(
+            Writer::new(io::sink(), 1, |task| {
+                writer_task.send(task).unwrap();
+                Ok(())
+            })
+            .unwrap(),
+        );
+        let run_writer = take_task.recv().unwrap();
+        let logger = Logger {
+            threshold: Level::Info,
+            writer: Some(writer.clone()),
+            capture: None,
+        };
+        // Fill the queue before the writer starts consuming records.
+        assert!(writer.send(b"queued\n".to_vec()));
+
+        let (paused, refusal_decided) = mpsc::channel();
+        let (resume, resumed) = mpsc::channel();
+        *writer.pause_before_refusal_count.lock().unwrap() = Some((paused, resumed));
+
+        let summary = std::thread::scope(|threads| {
+            let producer = threads.spawn(|| writer.send(b"refused\n".to_vec()));
+            refusal_decided
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+
+            // If shutdown can already close the queue, collect its report
+            // before letting the producer finish. Otherwise it must wait
+            // for the producer to account for the refusal.
+            let can_close = writer.sender.try_lock().is_ok();
+            threads.spawn(run_writer);
+            let drain =
+                threads.spawn(|| crate::log_shutdown_summary(&logger, Duration::from_secs(2)));
+            let summary = if can_close {
+                let premature_summary = drain.join().unwrap();
+                resume.send(()).unwrap();
+                premature_summary
+            } else {
+                resume.send(()).unwrap();
+                drain.join().unwrap()
+            };
+            assert!(!producer.join().unwrap());
+            summary
+        });
+        assert_eq!(
+            summary.as_deref(),
+            Some("log records lost: encoding=0 queue_full=1 queue_unavailable=0 sink_io=0")
+        );
     }
 
     #[test]

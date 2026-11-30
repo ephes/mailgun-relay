@@ -310,11 +310,12 @@ at most 100 ms total for stderr reporting.
 On SIGTERM or SIGINT, the relay stops all listeners and waits for in-flight
 requests, including submissions whose clients disconnected. The relay then
 closes log admission before waiting up to one second for accepted records to
-drain. Shutdown callers wait independently and share the writer's drain
-result. A listener that exits before the stop notification triggers the same
-drain, including when the signal and listener exit are both ready. The relay
-attempts to report the listener failure after the drain and exits 1 even if
-stderr stalls.
+drain. Queue refusals decided before closure are counted under the admission
+lock and included in the shutdown summary. Shutdown callers wait independently
+and share the writer's drain result. A listener that exits before the stop
+notification triggers the same drain, including when the signal and listener
+exit are both ready. The relay attempts to report the listener failure after
+the drain and exits 1 even if stderr stalls.
 Configuration and bind failures also exit 1. If the named log writer thread
 cannot start, the relay reports `cannot start the log writer` on stderr and
 exits 1 before creating any listeners.

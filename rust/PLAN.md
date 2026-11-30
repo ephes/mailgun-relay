@@ -1819,10 +1819,11 @@ process attempts one stderr summary when any counter is nonzero or the drain
 remains unconfirmed. The summary counts observed losses and flags an expired
 drain deadline. The relay attempts any final service error before the summary,
 within a shared 100 ms stderr reporting budget. After requests drain, closure
-and enqueueing share a short guard. Closing the sole sender lets the writer drain all accepted
-records before disconnecting. Sink writes and the one-second drain wait happen
-outside the guard. Drain completion is shared, with an independent wait budget
-per caller. A stalled sink may lose the tail when the process exits.
+shares the short enqueue guard used to count queue refusals. Refusals decided
+before closure are included in the shutdown summary. Closing the sole sender
+lets the writer drain all accepted records before disconnecting. Sink writes
+and the one-second drain wait happen outside the guard. Drain completion is
+shared, with an independent wait budget per caller. A stalled sink may lose the tail when the process exits.
 Health, SMTP outcomes and capacity release do not depend on stdout progress.
 If the log writer thread cannot start, the relay reports a fixed startup
 failure on stderr and exits 1 before creating listeners. The startup log

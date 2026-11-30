@@ -29,6 +29,8 @@ All notable changes to mailgun-relay are documented here.
 
 - Attempt the final service error before the log-drain summary within the
   shared stderr reporting budget.
+- Include queue refusals decided before log admission closes in the shutdown
+  summary, even when a producer races queue closure.
 - Reject custom SMTP CA files larger than 1 MiB before reading their contents.
 - Report a listener that already exited when a shutdown signal arrives as a
   service failure after draining listeners and in-flight submissions.
