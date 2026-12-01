@@ -750,6 +750,28 @@ public request/response contract changes except the two noted under *Behavior*.
   catching everything else; no new dependency is added.
 - No code or API changes. Redeploy the relay to pick up the new lock.
 
+## rs-v0.2.7 — 2026-12-01
+
+Rust port release 0.2.7 (crate version 0.2.7), prepared for a local build and
+publication by `rust/scripts/local_release.py`; the tag, archive and checksum
+are recorded in `rust/README.md` once published. It carries the Rust fixes and
+regression tests merged since `rs-v0.2.6`; the Python implementation is not
+released by this tag. The entries themselves stay under *Unreleased* above; in
+short, for the Rust side:
+
+- Shutdown diagnostics: the final service error is attempted before the
+  log-drain summary, both within the same bounded 100 ms stderr budget, so a
+  stalled stderr no longer hides the actual failure (listener failures still
+  exit 1); queue refusals decided before log admission closes are included in
+  the shutdown summary; a log writer panic is reported separately from a drain
+  timeout; a listener that already exited when the shutdown signal arrives is
+  reported as a service failure after draining.
+- Logging: after a failed final log write during shutdown a newline is
+  attempted and flushed so later records stay independently framed.
+- SMTP: custom CA files larger than 1 MiB are refused before reading; final
+  DATA acceptance and rejection keep their HTTP mapping when QUIT fails with
+  the log writer disconnected, and each message is submitted only once.
+
 ## rs-v0.2.6 — 2026-11-25
 
 Rust port release 0.2.6 (crate version 0.2.6), built and published locally by
