@@ -73,6 +73,8 @@ All notable changes to mailgun-relay are documented here.
 
 ### Parity harness
 
+- Fail a log window on malformed structured lines or non-object JSON, and
+  resume collection after the expected marker.
 - Preserve the first report publication failure through cleanup and report
   whether the receipt was replaced, whether its directory was synced, and the
   path of any retained stage.

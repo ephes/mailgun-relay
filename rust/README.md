@@ -414,6 +414,12 @@ Uvicorn's INFO listening line on stderr, while Rust uses the structured startup
 record on stdout. Local command overrides must preserve those signals. Startup
 retries at most five port selections if another process takes the port.
 
+Log windows end at the expected marker. A line beginning with `{` or `[`
+after whitespace that fails JSON parsing, or any parsed JSON value other than
+an object, makes the current window incomplete. Plain-text diagnostics can
+share the stream. The harness keeps the last three bounded lines for startup
+diagnostics and resumes collection after the expected marker.
+
 Each HTTP exchange has a 60-second monotonic deadline covering connection,
 split request writes and all response reads. Responses are limited to 64 KiB
 of headers (before the separator) and 1 MiB of wire body, including chunk

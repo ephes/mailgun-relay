@@ -314,8 +314,13 @@ class LogTail:
             try:
                 record = json.loads(line)
             except (ValueError, RecursionError):
+                # Plain-text diagnostics can share the stream with JSON logs.
+                if self._loss is None and line.lstrip().startswith(("{", "[")):
+                    self._loss = "malformed JSON log line"
                 return
             if not isinstance(record, dict):
+                if self._loss is None:
+                    self._loss = "log record is not a JSON object"
                 return
             if self._marker is not None and record.get("path_domain") == self._marker:
                 self._window = self._loss if self._loss is not None else self.records

@@ -421,10 +421,12 @@ def test_log_tail_retires_only_consumed_records_and_bounds_diagnostics() -> None
     [
         (b"x" * (64 * 1024 + 1) + b"\n", "line exceeds"),
         (b'{"event":"unrelated"}\n' * 257, "window exceeds"),
+        (b'{"event":"request"}\n  {"event":\n', "malformed JSON log line"),
+        (b'{"event":"request"}\n[]\n', "log record is not a JSON object"),
     ],
-    ids=["split-line", "record-count"],
+    ids=["split-line", "record-count", "truncated-json", "non-object"],
 )
-def test_log_capture_overflow_recovers_at_expected_marker(
+def test_log_capture_loss_recovers_at_expected_marker(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, noise: bytes, expected: str
 ) -> None:
     path = tmp_path / "relay.log"
