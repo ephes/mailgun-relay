@@ -756,9 +756,11 @@ public request/response contract changes except the two noted under *Behavior*.
 
 ## rs-v0.2.7 — 2026-12-01
 
-Rust port release 0.2.7 (crate version 0.2.7), prepared for a local build and
-publication by `rust/scripts/local_release.py`; the tag, archive and checksum
-are recorded in `rust/README.md` once published. It carries the Rust fixes and
+Rust port release 0.2.7 (crate version 0.2.7), built and published locally by
+`rust/scripts/local_release.py`. Tag `rs-v0.2.7` on `c01f032`; archive
+`mailgun-relay-0.2.7-x86_64-unknown-linux-gnu.tar.gz` with SHA256
+`d3dc937ea313ff369e6a0d334534f84317b76c8c7f0f9d05abc733b9f50a68a1` (rust/README.md
+"Published release 0.2.7"). It carries the Rust fixes and
 regression tests merged since `rs-v0.2.6`; the Python implementation is not
 released by this tag. The entries themselves stay under *Unreleased* above; in
 short, for the Rust side:

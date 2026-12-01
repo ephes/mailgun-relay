@@ -7,7 +7,7 @@ production. [`TESTMAP.md`](TESTMAP.md) maps every Python test to its Rust
 counterpart.
 
 **Status: slices S1 to S7 of PLAN.md section 6 are done; the current
-release is [`rs-v0.2.6`](https://github.com/ephes/mailgun-relay/releases/tag/rs-v0.2.6)**;
+release is [`rs-v0.2.7`](https://github.com/ephes/mailgun-relay/releases/tag/rs-v0.2.7)**;
 S3 adds subject and header validation, form parsing and
 `POST /v3/{domain}/messages` with every decision of the Python route. The
 binary loads and validates the configuration, answers `GET /health`, the
@@ -722,6 +722,21 @@ The next preparation restores that directory when NAME is absent. Reuse
 confirms the parent directory sync before returning fixture paths.
 A successful replacement refreshes the complete two-day fixture generation;
 it never changes relay TLS verification or the host trust store.
+
+## Published release 0.2.7
+
+Rust 0.2.7 carries the Rust fixes merged since 0.2.6 (CHANGELOG `rs-v0.2.7`):
+shutdown diagnostics (service error before the log-drain summary, queue
+refusals counted before admission closes, writer panic reported separately),
+final-write framing, the custom CA file size limit and QUIT handling with a
+disconnected log writer. Built with the same hardened builder images as 0.2.6
+(rustc 1.99.0). The tag `rs-v0.2.7` (annotated, created through the GitHub
+API) points at `c01f0329b9d85d9b4bc93168b7ed4739caf6f638`, which the binary
+embeds; the archive `mailgun-relay-0.2.7-x86_64-unknown-linux-gnu.tar.gz` has
+SHA256 `d3dc937ea313ff369e6a0d334534f84317b76c8c7f0f9d05abc733b9f50a68a1`,
+checked after the upload by download and byte comparison, and again through
+the public download URL. Publication is not evidence of running-process
+protection.
 
 ## Published release 0.2.6
 
