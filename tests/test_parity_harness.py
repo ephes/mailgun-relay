@@ -516,6 +516,45 @@ def test_log_pipe_eof_preserves_completed_observations() -> None:
         tail.until_marker(2, timeout=0)
 
 
+@pytest.mark.parametrize("kind", ["startup", "marker"])
+@pytest.mark.parametrize("mode", ["pipe", "file"])
+def test_log_read_failure_wakes_waiter(
+    monkeypatch: pytest.MonkeyPatch, mode: str, kind: str
+) -> None:
+    tail = run_parity.LogTail()
+    waiting = threading.Event()
+    original_wait = tail.cond.wait
+
+    def signal_wait(timeout: float | None = None) -> bool:
+        waiting.set()
+        assert original_wait(timeout), "log waiter was not notified"
+        return True
+
+    class BrokenStream(BytesIO):
+        def readline(self, size: int | None = -1, /) -> bytes:
+            assert waiting.wait(2)
+            raise OSError("synthetic read failure")
+
+    monkeypatch.setattr(tail.cond, "wait", signal_wait)
+
+    def capture() -> None:
+        with pytest.raises(RuntimeError, match="log capture read failed"):
+            if kind == "startup":
+                tail.wait(lambda record: record.get("event") == "startup", timeout=1)
+            else:
+                tail.expect_marker(1)
+                tail.until_marker(1, timeout=1)
+
+    with BrokenStream() as stream, ThreadPoolExecutor() as pool:
+        if mode == "pipe":
+            tail.follow_pipe(stream)
+            pool.submit(capture).result(timeout=2)
+        else:
+            monkeypatch.setattr(Path, "open", lambda *args: stream)
+            with tail.follow_file(Path("synthetic.log")):
+                pool.submit(capture).result(timeout=2)
+
+
 def test_corpus_covers_the_s6_requirements() -> None:
     cases = corpus.request_cases()
     names = [c.name for c in cases]

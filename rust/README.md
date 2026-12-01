@@ -423,6 +423,8 @@ When a child's stdout closes, the harness reports end of stream for a
 missing startup record or case marker immediately. Completed observations
 remain available. A tailed file can still receive new records after reaching
 its current end.
+An I/O read failure in either source wakes pending startup and marker waits
+with a capture error. Completed records and marker windows remain available.
 
 Each HTTP exchange has a 60-second monotonic deadline covering connection,
 split request writes and all response reads. Responses are limited to 64 KiB

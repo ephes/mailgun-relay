@@ -291,6 +291,10 @@ def marker_domain(n: int) -> str:
 LOG_PIPE_EOF = "log pipe reached end of stream"
 
 
+class LogReadError(RuntimeError):
+    """The log reader stopped after an I/O failure."""
+
+
 class LogTail:
     """JSON records from a process's stdout or a growing log file."""
 
@@ -302,6 +306,7 @@ class LogTail:
         self._window: list[dict[str, Any]] | str | None = None
         self._loss: str | None = None
         self._pipe_eof = False
+        self._read_failure: str | None = None
 
     def recent_lines(self) -> list[str]:
         with self.cond:
@@ -342,7 +347,13 @@ class LogTail:
         pending = bytearray()
         dropping = False
         while stopped is None or not stopped.is_set():
-            chunk = stream.readline(MAX_LOG_LINE_BYTES + 1)
+            try:
+                chunk = stream.readline(MAX_LOG_LINE_BYTES + 1)
+            except OSError as exc:
+                with self.cond:
+                    self._read_failure = f"log capture read failed ({type(exc).__name__})"
+                    self.cond.notify_all()
+                return
             if not chunk:
                 if stopped is None:
                     if pending:
@@ -393,6 +404,8 @@ class LogTail:
                 for record in self.records:
                     if predicate(record):
                         return record
+                if self._read_failure is not None:
+                    raise LogReadError(self._read_failure)
                 if self._pipe_eof:
                     raise EOFError(LOG_PIPE_EOF)
                 remaining = deadline - time.monotonic()
@@ -403,13 +416,18 @@ class LogTail:
     def until_marker(self, n: int, timeout: float = 10) -> list[dict[str, Any]] | None:
         """The records since the last marker, up to marker ``n``."""
         with self.cond:
-            self.cond.wait_for(lambda: self._window is not None or self._pipe_eof, timeout)
+            self.cond.wait_for(
+                lambda: (
+                    self._window is not None or self._pipe_eof or self._read_failure is not None
+                ),
+                timeout,
+            )
             if isinstance(self._window, list):
                 records, self._window = self._window, None
                 return records
             loss = self._window
             if loss is None:
-                loss = LOG_PIPE_EOF if self._pipe_eof else self._loss
+                loss = self._read_failure or (LOG_PIPE_EOF if self._pipe_eof else self._loss)
             if loss is not None:
                 self._window = None
                 raise RuntimeError(f"log capture failed at marker {n}: {loss}")
@@ -855,7 +873,7 @@ def startup_diffs(py: Target, rs: Target) -> list[str]:
         assert target.log is not None
         try:
             records.append(target.log.wait(lambda r: r.get("event") == "startup", 10))
-        except EOFError as exc:
+        except (EOFError, LogReadError) as exc:
             return [f"{target.name} startup record: {exc}"]
     p, r = records
     if p is None or r is None:
