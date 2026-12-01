@@ -419,6 +419,10 @@ after whitespace that fails JSON parsing, or any parsed JSON value other than
 an object, makes the current window incomplete. Plain-text diagnostics can
 share the stream. The harness keeps the last three bounded lines for startup
 diagnostics and resumes collection after the expected marker.
+When a child's stdout closes, the harness reports end of stream for a
+missing startup record or case marker immediately. Completed observations
+remain available. A tailed file can still receive new records after reaching
+its current end.
 
 Each HTTP exchange has a 60-second monotonic deadline covering connection,
 split request writes and all response reads. Responses are limited to 64 KiB

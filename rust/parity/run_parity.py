@@ -288,6 +288,9 @@ def marker_domain(n: int) -> str:
 # ------------------------------------------------------------------ logs
 
 
+LOG_PIPE_EOF = "log pipe reached end of stream"
+
+
 class LogTail:
     """JSON records from a process's stdout or a growing log file."""
 
@@ -298,6 +301,7 @@ class LogTail:
         self._marker: str | None = None
         self._window: list[dict[str, Any]] | str | None = None
         self._loss: str | None = None
+        self._pipe_eof = False
 
     def recent_lines(self) -> list[str]:
         with self.cond:
@@ -343,6 +347,9 @@ class LogTail:
                 if stopped is None:
                     if pending:
                         self.feed(pending.decode("utf-8", "replace"))
+                    with self.cond:
+                        self._pipe_eof = True
+                        self.cond.notify_all()
                     return
                 stopped.wait(0.05)
                 continue
@@ -386,6 +393,8 @@ class LogTail:
                 for record in self.records:
                     if predicate(record):
                         return record
+                if self._pipe_eof:
+                    raise EOFError(LOG_PIPE_EOF)
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
@@ -394,11 +403,13 @@ class LogTail:
     def until_marker(self, n: int, timeout: float = 10) -> list[dict[str, Any]] | None:
         """The records since the last marker, up to marker ``n``."""
         with self.cond:
-            self.cond.wait_for(lambda: self._window is not None, timeout)
+            self.cond.wait_for(lambda: self._window is not None or self._pipe_eof, timeout)
             if isinstance(self._window, list):
                 records, self._window = self._window, None
                 return records
-            loss = self._window if self._window is not None else self._loss
+            loss = self._window
+            if loss is None:
+                loss = LOG_PIPE_EOF if self._pipe_eof else self._loss
             if loss is not None:
                 self._window = None
                 raise RuntimeError(f"log capture failed at marker {n}: {loss}")
@@ -738,8 +749,11 @@ def spawn(command: list[str], env: dict[str, str]) -> subprocess.Popen[bytes]:
 
 
 class StartError(RuntimeError):
-    def __init__(self, name: str, code: int | None, lines: list[str]) -> None:
-        super().__init__(f"{name} did not start (exit {code}): {lines[-3:]}")
+    def __init__(
+        self, name: str, code: int | None, lines: list[str], log_error: EOFError | None = None
+    ) -> None:
+        detail = f"{log_error}. " if log_error is not None else ""
+        super().__init__(f"{name} did not start (exit {code}): {detail}{lines[-3:]}")
         self.code = code
 
 
@@ -774,6 +788,7 @@ def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Tar
     for _ in range(5):
         port = free_port()
         process = spawn(command, {**env, "MAILGUN_RELAY_BIND_PORT": str(port)})
+        log_error = None
         with ExitStack() as owner:
             owner.callback(stop, process)
             log = LogTail()
@@ -789,17 +804,21 @@ def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Tar
                 if name == "python":
                     ready = uvicorn_ready.is_set()
                 else:
-                    ready = (
-                        log.wait(
-                            lambda r, bind=bind: (
-                                r.get("event") == "startup"
-                                and r.get("impl") == "rust"
-                                and r.get("bind") == bind
-                            ),
-                            0,
+                    try:
+                        ready = (
+                            log.wait(
+                                lambda r, bind=bind: (
+                                    r.get("event") == "startup"
+                                    and r.get("impl") == "rust"
+                                    and r.get("bind") == bind
+                                ),
+                                0,
+                            )
+                            is not None
                         )
-                        is not None
-                    )
+                    except EOFError as exc:
+                        log_error = exc
+                        break
                 remaining = deadline - time.monotonic()
                 if ready and remaining > 0:
                     try:
@@ -815,7 +834,7 @@ def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Tar
                 time.sleep(0.05)
         code = process.returncode
         if _port_free(port):
-            raise StartError(name, code, log.recent_lines())
+            raise StartError(name, code, log.recent_lines(), log_error)
     raise StartError(name, None, log.recent_lines())
 
 
@@ -831,9 +850,14 @@ def stop(process: subprocess.Popen[bytes]) -> int:
 
 
 def startup_diffs(py: Target, rs: Target) -> list[str]:
-    assert py.log is not None and rs.log is not None
-    p = py.log.wait(lambda r: r.get("event") == "startup", 10)
-    r = rs.log.wait(lambda r: r.get("event") == "startup", 10)
+    records = []
+    for target in (py, rs):
+        assert target.log is not None
+        try:
+            records.append(target.log.wait(lambda r: r.get("event") == "startup", 10))
+        except EOFError as exc:
+            return [f"{target.name} startup record: {exc}"]
+    p, r = records
     if p is None or r is None:
         return [f"startup record: python {p is not None}, rust {r is not None}"]
     diffs = [

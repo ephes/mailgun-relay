@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import re
 import smtplib
 import socket
@@ -17,7 +18,9 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -466,6 +469,51 @@ def test_log_capture_reports_overflow_when_marker_is_missing() -> None:
     with pytest.raises(RuntimeError, match="window exceeds"):
         tail.until_marker(1, timeout=0)
     assert len(tail.records) <= 256
+
+
+@pytest.mark.parametrize("kind", ["startup", "marker"])
+def test_log_pipe_eof_wakes_waiter(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    tail = run_parity.LogTail()
+    waiting = threading.Event()
+    original_wait = tail.cond.wait
+
+    def signal_wait(timeout: float | None = None) -> bool:
+        waiting.set()
+        return original_wait(timeout)
+
+    monkeypatch.setattr(tail.cond, "wait", signal_wait)
+
+    def capture() -> None:
+        if kind == "startup":
+            with pytest.raises(EOFError, match="log pipe reached end of stream"):
+                tail.wait(lambda record: record.get("event") == "startup", timeout=5)
+        else:
+            tail.expect_marker(1)
+            with pytest.raises(RuntimeError, match="marker 1: log pipe reached end of stream"):
+                tail.until_marker(1, timeout=5)
+
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as reader, ThreadPoolExecutor() as pool:
+        tail.follow_pipe(reader)
+        with os.fdopen(write_fd, "wb"):
+            result = pool.submit(capture)
+            assert waiting.wait(2)
+        result.result(timeout=2)
+
+
+def test_log_pipe_eof_preserves_completed_observations() -> None:
+    tail = run_parity.LogTail()
+    tail.expect_marker(1)
+    tail._pump(
+        BytesIO(b'{"event":"startup"}\n{"path_domain":"marker-1.parity"}\n{"event":"request"}\n')
+    )
+    assert tail.wait(lambda record: record.get("event") == "request", timeout=0) == {
+        "event": "request"
+    }
+    assert tail.until_marker(1, timeout=0) == [{"event": "startup"}]
+    tail.expect_marker(2)
+    with pytest.raises(RuntimeError, match="marker 2: log pipe reached end of stream"):
+        tail.until_marker(2, timeout=0)
 
 
 def test_corpus_covers_the_s6_requirements() -> None:

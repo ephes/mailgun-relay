@@ -73,6 +73,8 @@ All notable changes to mailgun-relay are documented here.
 
 ### Parity harness
 
+- Report missing startup records or case markers as soon as the log pipe
+  reaches end of stream, preserving completed observations.
 - Fail a log window on malformed structured lines or non-object JSON, and
   resume collection after the expected marker.
 - Preserve the first report publication failure through cleanup and report
