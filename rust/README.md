@@ -438,6 +438,10 @@ and incomplete responses are harness failures. In a startup probe such a failure
 unwinds the relay and sink and aborts the run without a `--report` receipt.
 The harness owns relay children and SMTP sinks immediately and unwinds them
 in reverse acquisition order on partial startup, probe errors or interruption.
+Each local target stops its child and gives the stdout and stderr readers a
+shared five seconds to finish and close their pipes before the next target
+profile. A reader that outlives that deadline fails teardown. If startup or
+the test already raised an error, teardown adds a note to that error.
 
 CI runs it in the `parity` job. The modules use the standard library only
 and run with a host's `python3` (3.12+): `--targets PY_URL,RS_URL --sinks

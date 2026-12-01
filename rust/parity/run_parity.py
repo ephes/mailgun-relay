@@ -83,6 +83,7 @@ MAX_RESPONSE_HEADER_BYTES = 64 * 1024
 MAX_RESPONSE_BODY_BYTES = 1024 * 1024
 MAX_LOG_LINE_BYTES = 64 * 1024
 MAX_LOG_WINDOW_RECORDS = 256
+READER_JOIN_TIMEOUT = 5.0
 # Texts PLAN.md 2.2 keeps verbatim; other error texts are free.
 KEPT_TEXTS = {
     "Unauthorized",
@@ -381,8 +382,14 @@ class LogTail:
             if complete:
                 dropping = False
 
-    def follow_pipe(self, stream: IO[bytes]) -> None:
-        threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
+    def follow_pipe(self, stream: IO[bytes]) -> threading.Thread:
+        def pump() -> None:
+            with stream:
+                self._pump(stream)
+
+        worker = threading.Thread(target=pump, daemon=True)
+        worker.start()
+        return worker
 
     @contextmanager
     def follow_file(self, path: Path) -> Iterator[None]:
@@ -460,6 +467,7 @@ class Target:
     # markers that appear during this run can be captures in progress.
     stale_active: set[str] = field(default_factory=set)
     startup_settle: float = 5.0
+    pipe_readers: dict[str, threading.Thread] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.sink_dir is None:
@@ -784,7 +792,7 @@ def _port_free(port: int) -> bool:
         return True
 
 
-def _watch_uvicorn_bind(stream: IO[bytes], bind: str) -> threading.Event:
+def _watch_uvicorn_bind(stream: IO[bytes], bind: str) -> tuple[threading.Event, threading.Thread]:
     ready = threading.Event()
     message = f"Uvicorn running on http://{bind} (Press CTRL+C to quit)".encode()
 
@@ -795,8 +803,9 @@ def _watch_uvicorn_bind(stream: IO[bytes], bind: str) -> threading.Event:
                 if line.startswith(b"INFO:") and line[5:].strip() == message:
                     ready.set()
 
-    threading.Thread(target=pump, daemon=True).start()
-    return ready
+    worker = threading.Thread(target=pump, daemon=True)
+    worker.start()
+    return ready, worker
 
 
 def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Target:
@@ -807,14 +816,14 @@ def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Tar
         port = free_port()
         process = spawn(command, {**env, "MAILGUN_RELAY_BIND_PORT": str(port)})
         log_error = None
-        with ExitStack() as owner:
-            owner.callback(stop, process)
-            log = LogTail()
+        log = LogTail()
+        address = ("127.0.0.1", port)
+        target = Target(name, address, sink=sink, log=log, process=process)
+        try:
             assert process.stdout is not None and process.stderr is not None
-            log.follow_pipe(process.stdout)
+            target.pipe_readers["stdout"] = log.follow_pipe(process.stdout)
             bind = f"127.0.0.1:{port}"
-            address = ("127.0.0.1", port)
-            uvicorn_ready = _watch_uvicorn_bind(process.stderr, bind)
+            uvicorn_ready, target.pipe_readers["stderr"] = _watch_uvicorn_bind(process.stderr, bind)
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline and process.poll() is None:
                 # Uvicorn's app factory logs startup before the socket is bound.
@@ -846,11 +855,17 @@ def start(name: str, command: list[str], env: dict[str, str], sink: Sink) -> Tar
                     else:
                         if process.poll() is not None:
                             break
-                        target = Target(name, address, sink=sink, log=log, process=process)
-                        owner.pop_all()
                         return target
                 time.sleep(0.05)
-        code = process.returncode
+        except BaseException as failure:
+            _stop_target_after_failure(target, failure)
+            raise
+        try:
+            code = _stop_target(target)
+        except Exception as cleanup:
+            start_error = StartError(name, process.returncode, log.recent_lines(), log_error)
+            start_error.add_note(f"target teardown also failed: {cleanup}")
+            raise start_error from cleanup
         if _port_free(port):
             raise StartError(name, code, log.recent_lines(), log_error)
     raise StartError(name, None, log.recent_lines())
@@ -863,8 +878,58 @@ def stop(process: subprocess.Popen[bytes]) -> int:
             process.wait(15)
         except subprocess.TimeoutExpired:
             process.kill()
-            process.wait()
+            process.wait(5)
     return process.returncode
+
+
+def _join_pipe_readers(target: Target, process: subprocess.Popen[bytes]) -> None:
+    deadline = time.monotonic() + READER_JOIN_TIMEOUT
+    pending = []
+    for name, stream in (("stdout", process.stdout), ("stderr", process.stderr)):
+        reader = target.pipe_readers.get(name)
+        if reader is not None:
+            reader.join(max(0, deadline - time.monotonic()))
+            if reader.is_alive():
+                pending.append(name)
+        elif stream is not None:
+            stream.close()
+    if pending:
+        raise RuntimeError(f"{target.name} log readers did not retire: {', '.join(pending)}")
+
+
+def _stop_target(target: Target) -> int:
+    process = target.process
+    assert process is not None
+    try:
+        code = stop(process)
+    except BaseException as failure:
+        try:
+            _join_pipe_readers(target, process)
+        except BaseException as cleanup:
+            failure.add_note(f"{target.name} reader cleanup also failed: {cleanup}")
+        raise
+    _join_pipe_readers(target, process)
+    return code
+
+
+def _stop_target_after_failure(target: Target, failure: BaseException) -> None:
+    try:
+        _stop_target(target)
+    except BaseException as cleanup:
+        failure.add_note(f"{target.name} teardown also failed: {cleanup}")
+
+
+@contextmanager
+def _own_target(target: Target, codes: dict[str, int] | None = None) -> Iterator[None]:
+    try:
+        yield
+    except BaseException as failure:
+        _stop_target_after_failure(target, failure)
+        raise
+    else:
+        code = _stop_target(target)
+        if codes is not None:
+            codes[target.name] = code
 
 
 def startup_diffs(py: Target, rs: Target) -> list[str]:
@@ -1002,15 +1067,7 @@ def run_local(args: argparse.Namespace, cases: list[corpus.Case], report: Report
                             "MAILGUN_RELAY_SMTP_PORT": str(sink.port),
                         }
                         target = start(name, command, profile_env, sink)
-                        assert target.process is not None
-
-                        def stop_target(
-                            target: Target = target, codes: dict[str, int] = codes
-                        ) -> None:
-                            assert target.process is not None
-                            codes[target.name] = stop(target.process)
-
-                        owners.callback(stop_target)
+                        owners.enter_context(_own_target(target, codes))
                         targets.append(target)
                     py, rs = targets
                     diffs = startup_diffs(py, rs)
@@ -1058,11 +1115,12 @@ def run_startup_cases(
                 try:
                     target = start(name, command, case_env, sink)
                 except StartError as exc:
+                    # A failed teardown cannot count as an expected refusal.
+                    if exc.__cause__ is not None:
+                        raise
                     outcomes[name] = f"exits {exc.code}"
                     continue
-                assert target.process is not None
-                with ExitStack() as process_owner:
-                    process_owner.callback(stop, target.process)
+                with _own_target(target):
                     response = exchange(target.address, request_pieces(case.probe))
                     target.sessions()
                     outcomes[name] = f"serves {response.status}"

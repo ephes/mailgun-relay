@@ -753,6 +753,7 @@ def test_start_unwinds_probe_failure(
         raise failure
 
     monkeypatch.setattr(run_parity, "spawn", spawn)
+    monkeypatch.setattr(run_parity, "free_port", lambda: 12345)
     monkeypatch.setattr(socket, "create_connection", probe)
     try:
         with pytest.raises(type(failure)) as caught:
@@ -770,11 +771,93 @@ def test_start_unwinds_probe_failure(
             )
         assert caught.value is failure
         assert processes and all(p.poll() is not None for p in processes)
+        assert all(p.stdout is not None and p.stdout.closed for p in processes)
+        assert all(p.stderr is not None and p.stderr.closed for p in processes)
     finally:
         for process in processes:
             run_parity.stop(process)
             assert process.stdout is not None
             process.stdout.close()
+
+
+def test_local_retires_both_log_pipes_before_next_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from unittest.mock import Mock
+
+    pipes: list[BytesIO] = []
+    port = 12345
+    bind = f"127.0.0.1:{port}"
+
+    def spawn(command: list[str], env: dict[str, str]) -> subprocess.Popen[bytes]:
+        if len(pipes) == 4:
+            assert all(pipe.closed for pipe in pipes)
+        process = Mock(spec=subprocess.Popen, returncode=None)
+        process.stdout = BytesIO(
+            json.dumps({"event": "startup", "impl": "rust", "bind": bind}).encode() + b"\n"
+        )
+        process.stderr = BytesIO(
+            f"INFO: Uvicorn running on http://{bind} (Press CTRL+C to quit)\n".encode()
+        )
+        process.poll.side_effect = lambda: process.returncode
+        process.wait.side_effect = lambda _: setattr(process, "returncode", 0)
+        pipes.extend((process.stdout, process.stderr))
+        return process
+
+    smtp = Mock()
+    smtp.start.return_value.port = 2525
+
+    def run_cases(py: run_parity.Target, rs: run_parity.Target, *args: Any) -> None:
+        for target in (py, rs):
+            assert target.process is not None
+            assert target.process.poll() is None
+
+    monkeypatch.setattr(run_parity, "make_certificates", lambda _: {"ca": "unused"})
+    monkeypatch.setattr(run_parity, "server_contexts", lambda _: {})
+    monkeypatch.setattr(run_parity, "ScriptedSmtp", lambda _: smtp)
+    monkeypatch.setattr(run_parity, "run_cases", run_cases)
+    monkeypatch.setattr(run_parity, "run_startup_cases", Mock())
+    monkeypatch.setattr(run_parity, "free_port", lambda: port)
+    monkeypatch.setattr(run_parity, "spawn", spawn)
+    monkeypatch.setattr(socket, "create_connection", Mock())
+    monkeypatch.setattr(corpus, "PROFILES", {"default": {}, "other": {}})
+    cases = [
+        corpus.Case("first", corpus.Request(), 200),
+        corpus.Case("second", corpus.Request(), 200, profile="other"),
+    ]
+    args = argparse.Namespace(python=[], binary="unused", verbose=False, filter=None)
+    run_parity.run_local(args, cases, run_parity.Report())
+    assert len(pipes) == 8
+    assert all(pipe.closed for pipe in pipes)
+
+
+@pytest.mark.parametrize("failed_test", [False, True])
+def test_target_reader_timeout_preserves_primary_error(
+    monkeypatch: pytest.MonkeyPatch, failed_test: bool
+) -> None:
+    import subprocess
+    from unittest.mock import Mock
+
+    process = Mock(spec=subprocess.Popen, returncode=0, stdout=None, stderr=None)
+    process.poll.return_value = 0
+    stdout = Mock(spec=threading.Thread)
+    stdout.is_alive.return_value = True
+    stderr = Mock(spec=threading.Thread)
+    stderr.is_alive.return_value = False
+    target = run_parity.Target(
+        "rust", ("127.0.0.1", 1), process=process, pipe_readers={"stdout": stdout, "stderr": stderr}
+    )
+    monkeypatch.setattr(run_parity, "READER_JOIN_TIMEOUT", 0)
+    first_error = RuntimeError("test failed")
+    expected = "test failed" if failed_test else "rust log readers did not retire: stdout"
+    with pytest.raises(RuntimeError, match=expected) as caught, run_parity._own_target(target):
+        if failed_test:
+            raise first_error
+
+    if failed_test:
+        assert caught.value is first_error
+        assert "log readers did not retire: stdout" in first_error.__notes__[0]
+    stdout.join.assert_called_once_with(0)
+    stderr.join.assert_called_once_with(0)
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("second start failed"), KeyboardInterrupt()])

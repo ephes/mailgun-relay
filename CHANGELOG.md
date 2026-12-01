@@ -73,6 +73,8 @@ All notable changes to mailgun-relay are documented here.
 
 ### Parity harness
 
+- Join each local target's stdout and stderr readers within a shared deadline
+  during teardown, including on failed startup, and preserve the original error.
 - Wake startup and marker waiters immediately if a pipe or file log read fails.
 - Report missing startup records or case markers as soon as the log pipe
   reaches end of stream, preserving completed observations.
