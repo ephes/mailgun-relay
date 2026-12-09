@@ -438,3 +438,14 @@ def test_list_field_with_an_encoded_word_is_not_written_raw() -> None:
     header, decoded = _wire_header("List-Id", "=?utf-8?q?News?= <news.example.test>")
     assert decoded == "News <news.example.test>"
     assert header == "List-Id: News <news.example.test>"
+
+
+def test_list_field_with_an_encoded_word_keeps_the_default_fold() -> None:
+    # An encoded word followed by a word too long for the 78-character fold:
+    # not plain, so Python's default policy folds it (here: encodes the word).
+    value = "=?utf-8?q?News?= <https://news.example.test/" + "a" * 90 + ">"
+    header, decoded = _wire_header("List-Id", value)
+    default = policy.default.header_factory("List-Id", value)
+    assert decoded == str(default)
+    assert header + "\r\n" == default.fold(policy=policy.SMTP)
+    assert "?utf-8?" in header
