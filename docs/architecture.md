@@ -258,7 +258,9 @@ The service should reject:
   `From`, `To`, `Cc`, `Subject`, `Resent-*`), the identity header `Sender`,
   structural MIME headers (`MIME-Version`, `Content-Type`,
   `Content-Transfer-Encoding`, `Content-Disposition`, `Content-ID`), and
-  receipt headers (`Disposition-Notification-To`, `Return-Receipt-To`).
+  receipt headers (`Disposition-Notification-To`, `Return-Receipt-To`), and
+  the authentication headers of the signing and receiving MTAs
+  (`DKIM-Signature`, `Authentication-Results`, `ARC-*`).
 - Custom header values over configured length limits.
 - Unsupported Mailgun fields according to the explicit namespace policy below.
 

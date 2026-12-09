@@ -113,17 +113,15 @@ def test_startup_warns_about_tokens_without_address_list(
     log_startup(test_settings, secrets)
 
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
-    assert [record["event"] for record in records] == [
-        "token_without_address_list",
-        "token_without_address_list",
-        "startup",
-    ]
-    assert [record["token_label"] for record in records[:2]] == [
-        "aa-domain-only",
-        "zz-domain-only",
-    ]
-    assert {record["level"] for record in records[:2]} == {"WARNING"}
-    assert all(domain_only.token_sha256 not in line for line in stream.getvalue().splitlines())
+    assert [record["event"] for record in records] == ["token_without_address_list", "startup"]
+    assert records[0]["token_labels"] == ["aa-domain-only", "zz-domain-only"]
+    assert records[0]["level"] == "WARNING"
+    assert domain_only.token_sha256 not in stream.getvalue()
+
+    stream = _configure_logging_to_stream(monkeypatch, "ERROR")
+    log_startup(test_settings, secrets)
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [record["level"] for record in records] == ["ERROR", "ERROR"]
 
 
 def test_startup_line_survives_a_raised_log_level(

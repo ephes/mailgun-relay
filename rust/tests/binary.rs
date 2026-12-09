@@ -179,8 +179,14 @@ fn serves_health_logs_startup_and_stops_on_sigterm() {
     assert_eq!(record["log_level"], "ERROR");
     assert_eq!(record["rate_limit_token_per_minute"], 0);
     assert_eq!(record["rate_limit_global_per_minute"], 0);
-    // The T3 warnings are below the configured level.
-    assert!(server.warnings.is_empty());
+    // The T3 warning is not hidden by a quieter level.
+    assert_eq!(server.warnings.len(), 1);
+    let warning: serde_json::Value = serde_json::from_str(&server.warnings[0]).unwrap();
+    assert_eq!(warning["level"], "ERROR");
+    assert_eq!(
+        warning["token_labels"],
+        serde_json::json!(["alpha", "zeta"])
+    );
     assert!(!line.contains("hunter2") && !line.contains(SHA), "{line}");
 
     let response = get(port, "/health");
@@ -234,7 +240,7 @@ fn free_port() -> u16 {
 struct Server {
     child: std::process::Child,
     port: u16,
-    /// The T3 warnings logged before the startup record.
+    /// The T3 warning logged before the startup record, if any.
     warnings: Vec<String>,
     startup: String,
     stdout: BufReader<std::process::ChildStdout>,
@@ -296,21 +302,13 @@ fn warns_about_tokens_without_address_list_before_startup() {
     let dir = tempfile::tempdir().unwrap();
     let path = secrets_file(dir.path(), 0o600);
     let mut server = start(&[("MAILGUN_RELAY_SECRETS_PATH", path.to_str().unwrap())]);
-    let warnings: Vec<serde_json::Value> = server
-        .warnings
-        .iter()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    let labels: Vec<&str> = warnings
-        .iter()
-        .map(|record| {
-            assert_eq!(record["level"], "WARNING");
-            assert_eq!(record["logger"], "mailgun_relay.service");
-            record["token_label"].as_str().unwrap()
-        })
-        .collect();
-    assert_eq!(labels, ["alpha", "zeta"]);
-    assert!(server.warnings.iter().all(|line| !line.contains(SHA)));
+    assert_eq!(server.warnings.len(), 1);
+    let record: serde_json::Value = serde_json::from_str(&server.warnings[0]).unwrap();
+    assert_eq!(record["level"], "WARNING");
+    assert_eq!(record["logger"], "mailgun_relay.service");
+    assert_eq!(record["event"], "token_without_address_list");
+    assert_eq!(record["token_labels"], serde_json::json!(["alpha", "zeta"]));
+    assert!(!server.warnings[0].contains(SHA));
     assert!(terminate(&mut server.child).success());
 }
 

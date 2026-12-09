@@ -112,13 +112,16 @@ def log_startup(settings: Settings, secrets: Secrets) -> None:
     """
     logger = service_logger()
     # T3: a token without an address list may send as any local part of its
-    # from domains. One WARNING per such token, before the startup record.
-    for label in sorted(
+    # from domains. One record naming them, before the startup record, at
+    # WARNING or the configured level if that is higher.
+    domain_only = sorted(
         policy.label for policy in secrets.tokens if policy.allowed_from_addresses is None
-    ):
-        logger.warning(
+    )
+    if domain_only:
+        logger.log(
+            max(logging.WARNING, logger.getEffectiveLevel()),
             "token without allowed_from_addresses",
-            extra={"event": "token_without_address_list", "token_label": label},
+            extra={"event": "token_without_address_list", "token_labels": domain_only},
         )
     logger.log(
         max(logging.INFO, logger.getEffectiveLevel()),

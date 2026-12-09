@@ -107,9 +107,10 @@ bounded by the token's policy (`secrets.yml`):
 - `allowed_from_addresses`: when set, the exact `From:` addresses
   (local part compared lowercased). When absent the token may use **any**
   local part of its from domains; prefer an address list for every token.
-  Both relays log one WARNING record per such token at startup
-  (`event=token_without_address_list` with its `token_label`), before the
-  startup record; the load does not fail.
+  Both relays log one record `event=token_without_address_list` with the
+  sorted `token_labels` of such tokens at startup, before the startup
+  record, at WARNING or the configured level if that is higher (so
+  `LOG_LEVEL=ERROR` does not hide it); the load does not fail.
 
 Failures are `403` with the decisive value in the message. Tokens never
 appear in logs, error messages, `--check-config` output or the startup
@@ -311,7 +312,9 @@ The Rust relay has request rate limits, **off by default**:
 - `MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE`: the same over all tokens
   together, a cap above the per-token buckets.
 
-`0` (the default) disables a limit; values are integers up to 2^32−1. Every
+`0` (the default) disables a limit; values are integers up to 2^32−1. The
+refill interval of one request is 60 s divided by the rate, rounded up to
+whole nanoseconds, so a bucket never refills faster than configured. Every
 authenticated request counts, whatever its later outcome; a refused request
 takes nothing from either bucket. A refusal is Mailgun's
 `429` with `{"message":"Too many requests"}` and `Retry-After` (whole

@@ -24,10 +24,11 @@ struct Rate {
 impl Rate {
     fn per_minute(value: u32) -> Option<Rate> {
         (value > 0).then(|| {
-            let interval = Duration::from_secs(60) / value;
+            // Rounded up, so a bucket never refills faster than configured.
+            let interval = Duration::from_nanos(60_000_000_000_u64.div_ceil(u64::from(value)));
             Rate {
                 interval,
-                // At most 60 s, so no overflow.
+                // About 60 s at most, so no overflow.
                 tolerance: interval * (value - 1),
             }
         })
@@ -168,6 +169,15 @@ mod tests {
             Duration::from_secs(60)
         );
         assert!(limiter.state.lock().unwrap().labels.is_empty());
+    }
+
+    #[test]
+    fn interval_rounds_up_to_whole_nanoseconds() {
+        let rate = Rate::per_minute(u32::MAX).unwrap();
+        assert_eq!(rate.interval, Duration::from_nanos(14));
+        let rate = Rate::per_minute(7).unwrap();
+        assert_eq!(rate.interval, Duration::from_nanos(8_571_428_572));
+        assert!(Rate::per_minute(0).is_none());
     }
 
     #[test]

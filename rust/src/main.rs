@@ -372,29 +372,32 @@ fn startup_record<'a>(settings: &'a Settings, secrets: &'a Secrets, bind: &'a st
 }
 
 #[derive(Serialize)]
-struct TokenWithoutAddressList<'a> {
-    token_label: &'a str,
+struct TokensWithoutAddressList<'a> {
+    token_labels: Vec<&'a str>,
 }
 
 /// T3: a token without `allowed_from_addresses` may send as any local part
-/// of its from domains. One WARNING per such token, before the startup
-/// record (`relay:app.py` `log_startup`).
+/// of its from domains. One record naming all such tokens, before the
+/// startup record, at WARNING or the configured level if that is higher, so
+/// a quieter `LOG_LEVEL` does not hide it (`relay:app.py` `log_startup`).
+/// One record, so the bounded log queue keeps room for the startup record.
 fn warn_tokens_without_address_list(logger: &Logger, secrets: &Secrets) {
-    let mut labels: Vec<&str> = secrets
+    let mut token_labels: Vec<&str> = secrets
         .tokens
         .iter()
         .filter(|token| token.allowed_from_addresses.is_none())
         .map(|token| token.label.as_str())
         .collect();
-    labels.sort_unstable();
-    for token_label in labels {
-        logger.emit(
-            Level::Warning,
-            SERVICE_LOGGER,
-            "token_without_address_list",
-            &TokenWithoutAddressList { token_label },
-        );
+    if token_labels.is_empty() {
+        return;
     }
+    token_labels.sort_unstable();
+    logger.emit(
+        logger.threshold().max(Level::Warning),
+        SERVICE_LOGGER,
+        "token_without_address_list",
+        &TokensWithoutAddressList { token_labels },
+    );
 }
 
 /// Logged at INFO, or at the configured level if that is higher, so a

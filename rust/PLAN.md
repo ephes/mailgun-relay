@@ -376,8 +376,8 @@ the contract. Each step names its Python source.
    (case-insensitive: `bcc received return-path message-id date from to cc
    subject sender mime-version content-type content-transfer-encoding
    content-disposition content-id disposition-notification-to
-   return-receipt-to`, and every
-   `resent-*`) → 400; name longer than 76 ASCII bytes (excluding `h:`,
+   return-receipt-to dkim-signature authentication-results`, and every
+   `resent-*` and `arc-*`) → 400; name longer than 76 ASCII bytes (excluding `h:`,
    matching lettre's limit) → 400 with diagnostic class `HeaderTooLongError`
    in both runtimes; control characters in the value → 400; value longer than
    `max_header_value_length` code points → 400.

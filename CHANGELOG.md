@@ -9,9 +9,10 @@ All notable changes to mailgun-relay are documented here.
 - Refuse `h:DKIM-Signature`, `h:Authentication-Results` and every `h:ARC-*`
   with HTTP 400 (`DangerousHeaderError`): these belong to the signing and
   receiving MTAs. None of the applications sends them through Anymail.
-- Warn at startup once per token without `allowed_from_addresses`
-  (`event=token_without_address_list`, WARNING, before the startup record):
-  such a token may send as any local part of its from domains.
+- Warn at startup about tokens without `allowed_from_addresses`: one record
+  `event=token_without_address_list` with their sorted `token_labels`,
+  before the startup record, at WARNING or the configured level if that is
+  higher. Such a token may send as any local part of its from domains.
 - Check a newsletter's one-click unsubscribe pair (`List-Unsubscribe` and
   `List-Unsubscribe-Post`) at the SMTP fake for both relays: the parity
   corpus asserts the values received, exactly one of each with the HTTPS link
@@ -139,7 +140,7 @@ All notable changes to mailgun-relay are documented here.
 ### Security
 
 - Update the Rust lockfile from `serde_json` 1.0.154 to 1.0.157 (log
-  output and tests only).
+  records, JSON response bodies and tests).
 
 - Update the Rust lockfile from `url` 2.5.8 to 2.5.9 (`form_urlencoded`
   1.2.2 -> 1.2.3 with it), a dependency of lettre, to resolve
