@@ -140,27 +140,22 @@ A newsletter sends `h:List-Unsubscribe` and `h:List-Unsubscribe-Post`
 (RFC 8058 one-click unsubscribe). Both are ordinary custom headers: neither is
 on the denylist and each may occur once. A receiver reads the angle-bracketed
 URIs of a list field literally (RFC 2369), so an RFC 2047 encoded word there
-hides the link. Both relays therefore write a list field (`List-Id`,
+hides the link. Both relays therefore write a plain list field (`List-Id`,
 `List-Help`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`,
 `List-Post`, `List-Owner`, `List-Archive`) as it is, folded at most at its
-spaces, when it is plain and holds no RFC 2047 encoded word. Plain means
-printable ASCII or tab, with every run fitting a 998-octet line together with
-`Name: `. A run starts at a space that follows a word and carries its leading
-spaces (tabs count inside a run). So a single `List-Unsubscribe` URI may be 980
-characters including its angle brackets (978 without), and a URI after `, `
-one character less. `=?` inside a URI query is not an encoded word. Python's
-email package would encode any word longer than 78 characters, so the Python
-relay uses its own header class for these names (`mime_build.MESSAGE_POLICY`).
+spaces. Plain means printable ASCII or tab, with every run fitting a 998-octet
+line together with `Name: `. A run starts at a space that follows a word and
+carries its leading spaces (tabs count inside a run). So a single
+`List-Unsubscribe` URI may be 980 characters including its angle brackets (978
+without), and a URI after `, ` one character less. Python's email package
+would encode any word longer than 78 characters, so the Python relay uses its
+own header class for these names (`mime_build.MESSAGE_POLICY`).
 
-Any other list field keeps each relay's ordinary header handling. Rust
-forwards a plain value with encoded words (it splits one longer than 75
-characters at whitespace, and refuses unreadable or unsafe ones with 400,
-`rust/PLAN.md` D-21). It RFC 2047 encodes a value that is not plain, and
-refuses with 400 one that is not plain and holds an encoded word. Python
-decodes encoded words and folds the result with its default policy. That
-policy encodes non-ASCII text and words longer than 78 characters, but may
-fold at a tab instead, so a tab-separated value over the limit can stay
-literal in Python while Rust encodes it.
+A value in which a relay's own parser finds an RFC 2047 encoded word, and a
+value that is not plain, keep that relay's ordinary header handling, which
+differs between the relays (`rust/PLAN.md`, D-16 and D-21: Rust forwards,
+splits or refuses encoded words; Python decodes and re-encodes them). The
+one-click links django-cast sends are plain and hold none.
 
 The parity corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair,
 with a link longer than a header line, through both relays and checks what the
