@@ -134,6 +134,21 @@ Uploaded leaf media types in both runtimes use two ASCII RFC 7230 tokens of
 `multipart/*` or `message/*` types become `application/octet-stream`, preserving
 the filename and bytes. The raw metadata length limit applies before stripping.
 
+### One-click unsubscribe headers
+
+A newsletter sends `h:List-Unsubscribe` and `h:List-Unsubscribe-Post`
+(RFC 8058 one-click unsubscribe). Both are ordinary custom headers: neither is
+on the denylist, each may occur once, and both relays pass the value through
+unchanged. A link longer than a header line may be folded or RFC 2047 encoded
+differently by the two runtimes; a receiver decodes the same value. The parity
+corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair through
+both relays and checks the decoded values the SMTP fake receives: exactly one
+of each and the HTTPS link unchanged, for a urlencoded and a multipart form and
+for the homepage and python-podcast policies. The same pair from a sender the
+token does not list, including the other site's sender, is 403 and opens no
+SMTP message. `tests/test_python_smtp_wire.py` checks the Python relay on its
+own. Signing both header fields is the DKIM signer's job, not the relay's.
+
 ### Addresses
 
 Every address field (`from`, `to`, `cc`, `bcc`, `h:Reply-To`) holds RFC 5322 mailboxes; `to`, `cc` and `bcc` take exactly one per value.

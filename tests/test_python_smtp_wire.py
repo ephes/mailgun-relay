@@ -222,3 +222,63 @@ def test_http_distinguishes_lost_data_acknowledgement(
             assert session["message"] is None
     finally:
         python_smtp.stop(sink)
+
+
+UNSUBSCRIBE = (
+    "<https://news.example.test/newsletter/unsubscribe/"
+    "6f1c0e5a9b8d4f2e7a3c1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f/?list=episodes&source=mail>"
+)
+
+
+@pytest.mark.parametrize(
+    ("sender", "status"),
+    [
+        ("News <jochen-homepage@wersdoerfer.de>", 200),
+        # Same from domain, but not an address the token lists.
+        ("News <newsletter@wersdoerfer.de>", 403),
+    ],
+)
+def test_http_one_click_pair_reaches_smtp_once_or_nothing_is_sent(
+    python_smtp: ScriptedSmtp,
+    python_pki: dict[str, str],
+    app_state: AppState,
+    homepage_token: str,
+    sender: str,
+    status: int,
+) -> None:
+    sink = python_smtp.start()
+    state = dataclasses.replace(
+        app_state, transport=_transport(sink.port, python_pki), smtp_submit=submit
+    )
+    form = {
+        "from": sender,
+        "to": "reader@example.test",
+        "subject": "synthetic newsletter",
+        "text": "invented body",
+        "h:List-Unsubscribe": UNSUBSCRIBE,
+        "h:List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    try:
+        with TestClient(create_app(app_state=state)) as client:
+            response = client.post(
+                "/v3/mg.wersdoerfer.de/messages",
+                data=form,
+                headers={
+                    "Authorization": "Basic "
+                    + base64.b64encode(f"api:{homepage_token}".encode()).decode()
+                },
+            )
+        assert response.status_code == status, response.text
+        sink.settle()
+        sessions = sink.take()
+        if status != 200:
+            assert sessions == []
+            return
+        [session] = sessions
+        message = BytesParser(policy=policy.default).parsebytes(session["message"])
+        assert [str(v) for v in message.get_all("List-Unsubscribe", [])] == [UNSUBSCRIBE]
+        assert [str(v) for v in message.get_all("List-Unsubscribe-Post", [])] == [
+            "List-Unsubscribe=One-Click"
+        ]
+    finally:
+        python_smtp.stop(sink)

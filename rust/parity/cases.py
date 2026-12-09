@@ -139,6 +139,10 @@ class Case:
     value_divergence: str | None = None
     rust_values: dict[str, tuple[str, str]] = field(default_factory=dict)
     error_class: str | None = None  # expected request diagnostic in both relays
+    # Checked in both relays' SMTP sessions: header name -> every value of it,
+    # decoded as a receiver reads it (``semantic.parse``), in the one message
+    # each sent. An empty mapping: neither relay sent a message.
+    received: dict[str, list[str]] | None = None
 
 
 @dataclass
@@ -1426,12 +1430,68 @@ def smtp_cases() -> list[Case]:
     return cases
 
 
+# A one-click unsubscribe link (RFC 8058) longer than a header line, so each
+# relay has to fold or encode it; a receiver must still read it unchanged.
+UNSUBSCRIBE_URL = (
+    "https://news.example.test/newsletter/unsubscribe/"
+    "6f1c0e5a9b8d4f2e7a3c1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f/?list=episodes&source=mail"
+)
+ONE_CLICK = [
+    ("h:List-Unsubscribe", f"<{UNSUBSCRIBE_URL}>"),
+    ("h:List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
+]
+
+
+def newsletter_cases() -> list[Case]:
+    """A newsletter's one-click header pair reaches SMTP once and unchanged
+    from both relays; a sender the token does not list sends nothing."""
+    pair = {
+        "list-unsubscribe": [f"<{UNSUBSCRIBE_URL}>"],
+        "list-unsubscribe-post": ["List-Unsubscribe=One-Click"],
+    }
+    podcast = "python-podcast-production"
+    return [
+        Case("newsletter one-click pair", post([*minimal(), *ONE_CLICK]), 200, received=pair),
+        Case(
+            "newsletter one-click pair multipart",
+            post([*minimal(), *ONE_CLICK], encoding="multipart"),
+            200,
+            received=pair,
+        ),
+        Case(
+            "newsletter one-click pair python-podcast",
+            post(
+                [*minimal(**{"from": PODCAST_FROM}), *ONE_CLICK],
+                label=podcast,
+                domain="mg.python-podcast.de",
+            ),
+            200,
+            received=pair,
+        ),
+        # Before the owner allows a newsletter address, the token refuses it.
+        Case(
+            "newsletter unlisted sender",
+            post([*minimal(**{"from": "News <newsletter@wersdoerfer.de>"}), *ONE_CLICK]),
+            403,
+            received={},
+        ),
+        # The other site's sender, from a from-domain both tokens share.
+        Case(
+            "newsletter other site's sender",
+            post([*minimal(), *ONE_CLICK], label=podcast, domain="mg.python-podcast.de"),
+            403,
+            received={},
+        ),
+    ]
+
+
 def request_cases() -> list[Case]:
     return (
         production_cases()
         + policy_cases()
         + auth_cases()
         + field_cases()
+        + newsletter_cases()
         + body_cases()
         + route_cases()
         + limit_cases()

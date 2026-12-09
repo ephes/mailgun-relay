@@ -286,6 +286,87 @@ def test_health_body_and_queued_messages_are_checked() -> None:
     assert any("python: queued, but 0" in d for d in diffs), diffs
 
 
+def _prepend_headers(outcome: run_parity.Outcome, *lines: bytes) -> None:
+    session = outcome.sessions[0]
+    session["message"] = b"".join(line + b"\r\n" for line in lines) + session["message"]
+
+
+ONE_CLICK = {
+    "list-unsubscribe": ["<https://news.example.test/u/token/?a=1&b=2>"],
+    "list-unsubscribe-post": ["List-Unsubscribe=One-Click"],
+}
+
+
+def test_received_headers_compare_decoded_values_in_both_relays() -> None:
+    case = corpus.Case("newsletter", corpus.Request(), 200, received=ONE_CLICK)
+    py, rs = _outcome(), _outcome()
+    _prepend_headers(
+        py,
+        b"List-Unsubscribe: <https://news.example.test/u/token/?a=1&b=2>",
+        b"List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+    )
+    # Encoded and folded differently, read the same by a receiver.
+    _prepend_headers(
+        rs,
+        b"List-Unsubscribe: =?utf-8?q?=3Chttps=3A//news=2Eexample=2Etest/u/token/?=\r\n"
+        b" =?utf-8?q?=3Fa=3D1=26b=3D2=3E?=",
+        b"List-Unsubscribe-Post:\r\n List-Unsubscribe=One-Click",
+    )
+    assert run_parity._received(case, py, rs) == []
+    assert run_parity._received(corpus.Case("c", corpus.Request(), 200), _outcome(), rs) == []
+
+
+def test_received_headers_catch_missing_duplicated_and_changed_values() -> None:
+    case = corpus.Case("newsletter", corpus.Request(), 200, received=ONE_CLICK)
+    py, rs = _outcome(), _outcome()
+    _prepend_headers(
+        py,
+        b"List-Unsubscribe: <https://news.example.test/u/token/?a=1&amp;b=2>",
+        b"List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+        b"List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+    )
+    diffs = run_parity._received(case, py, rs)
+    assert diffs == [
+        "python: received list-unsubscribe ['<https://news.example.test/u/token/?a=1&amp;b=2>'],"
+        " the case expects ['<https://news.example.test/u/token/?a=1&b=2>']",
+        "python: received list-unsubscribe-post ['List-Unsubscribe=One-Click',"
+        " 'List-Unsubscribe=One-Click'], the case expects ['List-Unsubscribe=One-Click']",
+        "rust: received list-unsubscribe [], the case expects"
+        " ['<https://news.example.test/u/token/?a=1&b=2>']",
+        "rust: received list-unsubscribe-post [], the case expects ['List-Unsubscribe=One-Click']",
+    ]
+    rs.sessions.append(copy.deepcopy(rs.sessions[0]))
+    assert "rust: sent 2 messages, the case expects one" in run_parity._received(case, py, rs)
+
+
+def test_received_nothing_means_no_message_from_either_relay() -> None:
+    case = corpus.Case("refused", corpus.Request(), 403, received={})
+    silent = run_parity.Outcome(_response(403, '{"message":"x"}'), [], None)
+    assert run_parity._received(case, silent, silent) == []
+    # A session that never reached DATA carries no message.
+    rcpt_only = copy.deepcopy(_outcome())
+    rcpt_only.sessions[0]["message"] = None
+    assert run_parity._received(case, rcpt_only, silent) == []
+    assert run_parity._received(case, silent, _outcome()) == [
+        "rust: sent 1 message(s), the case expects none"
+    ]
+
+
+def test_newsletter_cases_expect_one_pair_or_nothing() -> None:
+    cases = {c.name: c for c in corpus.newsletter_cases()}
+    assert {c.name for c in corpus.request_cases()} >= set(cases)
+    for case in cases.values():
+        assert case.received is not None
+        if case.status == 200:
+            assert case.received == {
+                "list-unsubscribe": [f"<{corpus.UNSUBSCRIBE_URL}>"],
+                "list-unsubscribe-post": ["List-Unsubscribe=One-Click"],
+            }
+        else:
+            assert case.status == 403 and case.received == {}
+    assert len(f"List-Unsubscribe: <{corpus.UNSUBSCRIBE_URL}>") > 78
+
+
 def test_free_details_are_not_differences() -> None:
     def change(rust: run_parity.Outcome) -> None:
         rust.response.headers["server"] = "hyper"

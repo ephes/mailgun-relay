@@ -708,6 +708,28 @@ def _compare_records(
     return diffs
 
 
+def _received(case: corpus.Case, py: Outcome, rs: Outcome) -> list[str]:
+    """The header values a case expects at the SMTP fake, from each relay."""
+    if case.received is None:
+        return []
+    diffs = []
+    for name, outcome in (("python", py), ("rust", rs)):
+        messages = [s["message"] for s in outcome.sessions if s["message"] is not None]
+        if not case.received:
+            if messages:
+                diffs.append(f"{name}: sent {len(messages)} message(s), the case expects none")
+            continue
+        if len(messages) != 1:
+            diffs.append(f"{name}: sent {len(messages)} messages, the case expects one")
+            continue
+        message = semantic.parse(messages[0])
+        for header, expected in case.received.items():
+            values = [str(value) for value in message.get_all(header, [])]
+            if values != expected:
+                diffs.append(f"{name}: received {header} {values!r}, the case expects {expected!r}")
+    return diffs
+
+
 def compare(case: corpus.Case, py: Outcome, rs: Outcome) -> tuple[list[str], str | None]:
     """The unexplained differences of a case and the divergence it shows."""
     diffs = _uncaptured(py, rs)
@@ -734,6 +756,7 @@ def compare(case: corpus.Case, py: Outcome, rs: Outcome) -> tuple[list[str], str
         return diffs, case.divergence
     diffs += _compare_http(py.response, rs.response, case.rust_values)
     diffs += _compare_smtp(py, rs)
+    diffs += _received(case, py, rs)
     diffs += _compare_records(py, rs, case.rust_values, error_class=case.error_class)
     return diffs, case.value_divergence
 

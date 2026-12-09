@@ -6,6 +6,11 @@ All notable changes to mailgun-relay are documented here.
 
 ### Both relays
 
+- Check a newsletter's one-click unsubscribe pair (`List-Unsubscribe` and
+  `List-Unsubscribe-Post`) at the SMTP fake for both relays: the parity
+  corpus asserts the decoded values received, exactly one of each with the
+  HTTPS link unchanged, and that an unlisted or other site's sender opens no
+  SMTP message. No runtime change.
 - Place the AMP alternative before the HTML fallback and keep inline files
   with the HTML part.
 - Reject AMP markup above 200,000 UTF-8 bytes with HTTP 413 before SMTP
