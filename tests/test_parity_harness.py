@@ -385,7 +385,10 @@ def test_newsletter_cases_expect_one_pair_or_nothing() -> None:
     assert {c.name for c in corpus.request_cases()} >= set(cases)
     for case in cases.values():
         assert case.received is not None
-        if case.status == 200:
+        if case.name in {"newsletter longest literal link", "newsletter link with =? in its query"}:
+            assert len(case.received) == 1
+            assert len(f"List-Unsubscribe: {corpus.LONGEST_LITERAL}") == 998
+        elif case.status == 200:
             assert case.received == {
                 "list-unsubscribe": [f"<{corpus.UNSUBSCRIBE_URL}>"],
                 "list-unsubscribe-post": ["List-Unsubscribe=One-Click"],

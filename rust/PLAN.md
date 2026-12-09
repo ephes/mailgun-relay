@@ -758,7 +758,9 @@ for refused recipients only domain and code.
 Error texts other than those kept in 2.2; FastAPI default bodies (kept
 anyway); `server`/`date` headers and reason phrases; log field order, `ts`
 format, logger names, `ensure_ascii`, uvicorn's stderr lines; all MIME byte
-details (header order, folding, encoded-word choice, transfer encodings,
+details (header order, folding, encoded-word choice — except that a plain
+list field, `List-*` of RFC 2369/2919/8058, is written literally by both, as
+7.4 checks for the one-click newsletter cases — transfer encodings,
 boundaries, `MIME-Version` in sub-parts, Date format); SMTP wording (verb case,
 EHLO name, AUTH mechanism as long as login succeeds, `SIZE`); HTTP
 keep-alive and header-size limits; graceful-shutdown timing; the exit status
@@ -1164,7 +1166,12 @@ the runner's `python3`):
   the MIME tree with disposition, filename and Content-ID on containers and
   leaves, decoded bodies with one trailing newline tolerated, and part types
   and data), no Bcc header,
-  Message-Id equal to the response `id`, Date present. With a captured message,
+  Message-Id equal to the response `id`, Date present. A case that names
+  `received` header values (`newsletter_cases`: `List-Unsubscribe`,
+  `List-Unsubscribe-Post`) also needs exactly one message from each relay
+  carrying exactly those decoded values and the same value literally on the
+  wire (unfolded, no encoded word), or, with an empty mapping, no message from
+  either; this runs before the status-divergence branch. With a captured message,
   a 200 response must be a JSON object with a string `id`. An invalid queue
   receipt is recorded as a case failure and later cases still run. For the Rust
   message additionally 7-bit, CRLF only, lines ≤ 998, encoded words ≤ 75

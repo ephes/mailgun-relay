@@ -1436,6 +1436,8 @@ UNSUBSCRIBE_URL = (
     "https://news.example.test/newsletter/unsubscribe/"
     "6f1c0e5a9b8d4f2e7a3c1b0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f/?list=episodes&source=mail"
 )
+LONGEST_LITERAL = "<https://news.example.test/u?a=" + "a" * (980 - 32) + ">"
+QUERY_LINK = "<https://news.example.test/u/t/?next=?source=mail&x=" + "y" * 120 + ">"
 ONE_CLICK = [
     ("h:List-Unsubscribe", f"<{UNSUBSCRIBE_URL}>"),
     ("h:List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
@@ -1467,6 +1469,20 @@ def newsletter_cases() -> list[Case]:
             ),
             200,
             received=pair,
+        ),
+        # The longest single word both relays still write as it is (18 + 980).
+        Case(
+            "newsletter longest literal link",
+            post([*minimal(), ("h:List-Unsubscribe", LONGEST_LITERAL)]),
+            200,
+            received={"list-unsubscribe": [LONGEST_LITERAL]},
+        ),
+        # "=?" inside a URI query is no encoded word.
+        Case(
+            "newsletter link with =? in its query",
+            post([*minimal(), ("h:List-Unsubscribe", QUERY_LINK)]),
+            200,
+            received={"list-unsubscribe": [QUERY_LINK]},
         ),
         # Before the owner allows a newsletter address, the token refuses it.
         Case(

@@ -142,8 +142,11 @@ on the denylist and each may occur once. A receiver reads the angle-bracketed
 URIs of a list field literally (RFC 2369), so an RFC 2047 encoded word there
 hides the link. Both relays therefore write a plain list field (`List-Id`,
 `List-Help`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`,
-`List-Post`, `List-Owner`, `List-Archive`: printable ASCII, no `=?`, every
-word within a 998-octet line) as it is, folded at most at its spaces. Rust
+`List-Post`, `List-Owner`, `List-Archive`: printable ASCII without an RFC
+2047 encoded word, every whitespace-separated run fitting a 998-octet line
+together with `Name: `, which allows a single `List-Unsubscribe` URI of 980
+characters) as it is, folded at most at its spaces. `=?` inside a URI query is
+not an encoded word. A longer word is RFC 2047 encoded by both relays. Rust
 does so for every plain unstructured header; Python's email package would
 encode any word longer than its 78-character fold width, so the Python relay
 registers its own header class for these names (`mime_build.MESSAGE_POLICY`).

@@ -380,3 +380,57 @@ def test_malformed_leaf_media_type_is_opaque(field: str, content_type: str) -> N
     assert upload.get_content_type() == "application/octet-stream"
     assert upload.get_payload(decode=True) == b"synthetic"
     assert all(not part.defects for part in parsed.walk())
+
+
+def _wire_header(name: str, value: str) -> tuple[str, str]:
+    """The raw header block line(s) of ``name`` and the value a parser decodes."""
+    msg, _, _ = build_message(_base_input(custom_headers={name: value}))
+    raw = msg.as_bytes(policy=msg.policy.clone(linesep="\r\n")).split(b"\r\n\r\n")[0]
+    lines = raw.decode("ascii").split("\r\n")
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"{name}:"))
+    end = start + 1
+    while end < len(lines) and lines[end][:1] in (" ", "\t"):
+        end += 1
+    parsed = BytesParser(policy=policy.default).parsebytes(raw + b"\r\n\r\nx")
+    assert max(len(line) for line in lines) <= 998
+    return "\r\n".join(lines[start:end]), str(parsed[name])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Longer than the 78-character fold width, one word.
+        "<https://news.example.test/newsletter/unsubscribe/" + "a" * 64 + "/?list=episodes>",
+        # "=?" in a query is not an encoded word.
+        "<https://news.example.test/u/t/?next=?source=mail&x=" + "y" * 120 + ">",
+        # The longest single word the Rust relay writes as it is (18 + 980 = 998).
+        "<https://news.example.test/u?a=" + "a" * (980 - 32) + ">",
+        # Two long URIs: folded at the space only.
+        "<https://a.example.test/" + "y" * 900 + ">, <mailto:u@b.example.test>",
+    ],
+)
+def test_plain_list_unsubscribe_is_written_literally(value: str) -> None:
+    header, decoded = _wire_header("List-Unsubscribe", value)
+    assert decoded == value
+    assert header.replace("\r\n", "") == f"List-Unsubscribe: {value}"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # One octet past Rust's is_plain: both relays encode it.
+        "<https://news.example.test/u?a=" + "a" * (981 - 32) + ">",
+        "Grüße <https://news.example.test/u>",
+    ],
+)
+def test_list_field_that_is_not_plain_keeps_the_default_fold(value: str) -> None:
+    header, decoded = _wire_header("List-Unsubscribe", value)
+    assert decoded == value
+    assert "?utf-8?" in header
+
+
+def test_list_field_with_an_encoded_word_is_not_written_raw() -> None:
+    # Python decodes the word on input; the decoded text must not leak out raw.
+    header, decoded = _wire_header("List-Id", "=?utf-8?q?News?= <news.example.test>")
+    assert decoded == "News <news.example.test>"
+    assert header == "List-Id: News <news.example.test>"

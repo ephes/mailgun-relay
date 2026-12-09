@@ -31,15 +31,27 @@ LIST_HEADERS = (
 _MAX_LINE = 998
 
 
+# An RFC 2047 encoded word as Python's parser decodes it; other text with
+# ``=?`` (a URI query such as ``?next=?a``) is literal.
+_ENCODED_WORD = re.compile(r"=\?[^?\s]+\?[bBqQ]\?[^?\s]*\?=")
+
+
 def _plain(name: str, value: str) -> bool:
-    """Printable ASCII without encoded words whose words fit a 998-octet line
-    (the Rust relay's rule for writing a header value as it is)."""
-    if not re.fullmatch(r"[\t\x20-\x7e]*", value) or "=?" in value:
+    """The Rust relay's ``is_plain``: printable ASCII (and tab) whose every
+    whitespace-separated run, counted with its leading spaces and the width of
+    ``Name: ``, fits a 998-octet line, so the value can be written as it is.
+    A value holding an encoded word is not plain here: Python has decoded it."""
+    if not re.fullmatch(r"[\t\x20-\x7e]*", value) or _ENCODED_WORD.search(value):
         return False
-    first, *rest = value.split(" ")
-    return len(name) + 2 + len(first) <= _MAX_LINE and all(
-        len(word) + 1 <= _MAX_LINE for word in rest
-    )
+    reserve, run, in_word = len(name) + 2, 0, False
+    for char in value:
+        if char == " " and in_word:
+            run, in_word = 0, False
+        in_word |= char != " "
+        run += 1
+        if reserve + run > _MAX_LINE:
+            return False
+    return True
 
 
 class _ListHeader(UnstructuredHeader, BaseHeader):
