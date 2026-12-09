@@ -246,6 +246,22 @@ def test_dangerous_h_bcc_returns_400(client: TestClient, auth: dict[str, str]) -
     assert r.status_code == 400
 
 
+@pytest.mark.parametrize("name", ["h:DKIM-Signature", "h:ARC-Seal", "h:Authentication-Results"])
+def test_authentication_headers_return_400_before_smtp(
+    client: TestClient,
+    auth: dict[str, str],
+    recording_smtp: RecordingSubmitter,
+    name: str,
+) -> None:
+    r = client.post(
+        "/v3/mg.wersdoerfer.de/messages",
+        headers=auth,
+        data=_with({name: ["v=1; a=rsa-sha256; d=evil.test"]}),
+    )
+    assert r.status_code == 400
+    assert recording_smtp.calls == []
+
+
 def test_non_ascii_references_is_400_before_smtp(
     client: TestClient, auth: dict[str, str], recording_smtp: RecordingSubmitter
 ) -> None:

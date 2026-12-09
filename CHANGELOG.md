@@ -6,6 +6,12 @@ All notable changes to mailgun-relay are documented here.
 
 ### Both relays
 
+- Refuse `h:DKIM-Signature`, `h:Authentication-Results` and every `h:ARC-*`
+  with HTTP 400 (`DangerousHeaderError`): these belong to the signing and
+  receiving MTAs. None of the applications sends them through Anymail.
+- Warn at startup once per token without `allowed_from_addresses`
+  (`event=token_without_address_list`, WARNING, before the startup record):
+  such a token may send as any local part of its from domains.
 - Check a newsletter's one-click unsubscribe pair (`List-Unsubscribe` and
   `List-Unsubscribe-Post`) at the SMTP fake for both relays: the parity
   corpus asserts the values received, exactly one of each with the HTTPS link
@@ -37,6 +43,12 @@ All notable changes to mailgun-relay are documented here.
 
 ### Rust relay
 
+- Add optional request rate limits (T11): a token bucket per token label
+  (`MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE`) under a global cap
+  (`MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE`). Both are off by default, so
+  behaviour is unchanged without configuration. A refusal is Mailgun's 429
+  with `Retry-After`, logged as `rate_limited`, before admission and SMTP.
+  The startup record shows both values. Python has no rate limit (D-25).
 - Attempt the final service error before the log-drain summary within the
   shared stderr reporting budget.
 - Include queue refusals decided before log admission closes in the shutdown
@@ -125,6 +137,9 @@ All notable changes to mailgun-relay are documented here.
   selected loopback listener, and retry a bounded number of port collisions.
 
 ### Security
+
+- Update the Rust lockfile from `serde_json` 1.0.154 to 1.0.157 (log
+  output and tests only).
 
 - Update the Rust lockfile from `url` 2.5.8 to 2.5.9 (`form_urlencoded`
   1.2.2 -> 1.2.3 with it), a dependency of lettre, to resolve

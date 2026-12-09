@@ -33,6 +33,7 @@ use crate::headers::{
 use crate::log::Logger;
 use crate::mime::{self, Attachment, BuiltMessage, MessageInput};
 use crate::policy::{PolicyError, enforce_policy};
+use crate::ratelimit::{RateLimiter, retry_after_seconds};
 use crate::secrets::TokenPolicy;
 
 pub const ACCESS_LOGGER: &str = "mailgun_relay.access";
@@ -97,6 +98,8 @@ pub struct Relay {
     pub submitter: Box<dyn Submitter>,
     /// Admission cap from body parsing through SMTP; excess sends fail immediately.
     smtp_slots: Arc<Semaphore>,
+    /// Per-token and global request rates (T11); off unless configured.
+    limiter: RateLimiter,
     #[cfg(test)]
     parse_hook: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Every request runs in a task of its own; shutdown waits for them, so
@@ -114,12 +117,17 @@ impl Relay {
         let slots = usize::try_from(settings.smtp_max_concurrency)
             .unwrap_or(usize::MAX)
             .min(Semaphore::MAX_PERMITS);
+        let limiter = RateLimiter::new(
+            settings.rate_limit_token_per_minute,
+            settings.rate_limit_global_per_minute,
+        );
         Relay {
             settings,
             tokens,
             logger,
             submitter,
             smtp_slots: Arc::new(Semaphore::new(slots)),
+            limiter,
             #[cfg(test)]
             parse_hook: None,
             tasks: TaskTracker::new(),
@@ -135,11 +143,14 @@ struct Failure {
     result: &'static str,
     class: &'static str,
     message: String,
+    /// Seconds for `Retry-After` (429 only).
+    retry_after: Option<u64>,
 }
 
 impl Failure {
     fn bad_request(class: &'static str, message: impl Into<String>) -> Self {
         Failure {
+            retry_after: None,
             status: StatusCode::BAD_REQUEST,
             result: "bad_request",
             class,
@@ -149,6 +160,7 @@ impl Failure {
 
     fn body_timeout() -> Self {
         Failure {
+            retry_after: None,
             status: StatusCode::REQUEST_TIMEOUT,
             result: "body_timeout",
             class: "BodyTimeoutError",
@@ -158,6 +170,7 @@ impl Failure {
 
     fn too_large(message: impl Into<String>) -> Self {
         Failure {
+            retry_after: None,
             status: StatusCode::PAYLOAD_TOO_LARGE,
             result: "too_large",
             class: "PayloadTooLargeError",
@@ -295,6 +308,11 @@ async fn process(relay: Arc<Relay>, domain: String, headers: HeaderMap, body: Bo
             record.result = failure.result;
             record.error_class = Some(failure.class);
             let mut response = error_response(failure.status, &failure.message);
+            if let Some(seconds) = failure.retry_after {
+                response
+                    .headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+            }
             if failure.status == StatusCode::UNAUTHORIZED {
                 response.headers_mut().insert(
                     header::WWW_AUTHENTICATE,
@@ -369,12 +387,25 @@ async fn decide(
         .get(header::AUTHORIZATION)
         .map(HeaderValue::as_bytes);
     let policy = authenticate(authorization, &relay.tokens).map_err(|_| Failure {
+        retry_after: None,
         status: StatusCode::UNAUTHORIZED,
         result: "auth_error",
         class: "AuthError",
         message: "Unauthorized".to_owned(),
     })?;
     record.token_label.clone_from(&policy.label);
+
+    // T11: before admission, so a refused request costs no slot or body read.
+    relay
+        .limiter
+        .check(&policy.label, Instant::now())
+        .map_err(|wait| Failure {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            result: "rate_limited",
+            class: "RateLimitError",
+            message: "Too many requests".to_owned(),
+            retry_after: Some(retry_after_seconds(wait)),
+        })?;
 
     // No application wait queue: reserve before retaining the body or MIME.
     // RAII releases on validation failures, SMTP outcomes and unwinding.
@@ -383,6 +414,7 @@ async fn decide(
         .clone()
         .try_acquire_owned()
         .map_err(|_| Failure {
+            retry_after: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             result: "overloaded",
             class: "AdmissionLimitError",
@@ -428,6 +460,7 @@ async fn decide(
     let mailbox = enforce_policy(policy, domain, &from).map_err(|error| match error {
         PolicyError::BadRequest => Failure::bad_request("InvalidAddressError", "invalid address"),
         PolicyError::Forbidden(message) => Failure {
+            retry_after: None,
             status: StatusCode::FORBIDDEN,
             result: "policy_error",
             class: "PolicyError",
@@ -491,12 +524,14 @@ async fn decide(
     let submitted = relay.submitter.submit(message).await;
     let refused = submitted.map_err(|error| match error {
         SubmitError::Temporary => Failure {
+            retry_after: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             result: "smtp_temporary",
             class: "SmtpSubmitError",
             message: "Upstream SMTP temporarily unavailable".to_owned(),
         },
         SubmitError::OutcomeUnknown => Failure {
+            retry_after: None,
             status: StatusCode::SERVICE_UNAVAILABLE,
             result: "smtp_outcome_unknown",
             class: "SmtpSubmitError",
@@ -504,6 +539,7 @@ async fn decide(
                 .to_owned(),
         },
         SubmitError::Permanent => Failure {
+            retry_after: None,
             status: StatusCode::BAD_GATEWAY,
             result: "smtp_permanent",
             class: "SmtpSubmitError",
@@ -550,6 +586,7 @@ async fn offload<T: Send + 'static>(
     tokio::task::spawn_blocking(move || (work(), slot))
         .await
         .map_err(|_| Failure {
+            retry_after: None,
             status: StatusCode::INTERNAL_SERVER_ERROR,
             result: "internal_error",
             class: "Panic",

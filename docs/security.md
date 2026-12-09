@@ -41,7 +41,7 @@ Trust boundaries:
 | --- | --- | --- | --- |
 | T1 | Open relay | `pipeline::decide` step 2, `http::router` | `authentication_failures_are_401_with_realm`, `security::credential_variants_are_401`, `http::tests::health_and_fallbacks`, `route_matching` |
 | T2 | Authentication bypass, token guessing | `auth::authenticate` | `auth::tests::*` (fixture `auth.json`), `security::credential_variants_are_401`, `security::repeated_authorization_is_refused` |
-| T3 | Token leakage, a token used outside its scope | `policy::enforce_policy`, `secrets::load_policy` | `policy_decisions`, `policy::tests::*`, `security::tokens_stay_inside_their_scope` |
+| T3 | Token leakage, a token used outside its scope | `policy::enforce_policy`, `secrets::load_policy`, startup warning `token_without_address_list` | `policy_decisions`, `policy::tests::*`, `security::tokens_stay_inside_their_scope`, `binary.rs::warns_about_tokens_without_address_list_before_startup` |
 | T4 | Sender spoofing (`From:`) | `policy::enforce_policy`, `address::parse_mailbox`, `domain::address_domain` | `policy::tests::policy_fixture` (fixture `policy.json`), `address::tests::address_fixture`, `security::sender_spoofing_attempts_are_refused`, `security::sender_case_variants_match_the_allowed_address` |
 | T5 | SMTP sender/login binding, envelope `MAIL FROM` | `smtp::SmtpConfig::load`, `config::envelope_sender`, `mime::build` | `smtp::tests::python_smtp_submission_tests`, `::envelope_and_reply_codes`, `security::the_envelope_comes_from_the_configuration_and_the_recipient_fields` |
 | T6 | Header injection | `headers::*`, `address::*`, `mime::build`, `mime::upload_part` | `headers::tests::headers_fixture`, `mime::tests::*`, `field_rules_are_400`, `inline_filenames`, `security::identity_and_structure_headers_are_refused`, `security::line_breaks_in_header_fields_are_refused`, `security::upload_metadata_cannot_inject_headers` |
@@ -49,7 +49,7 @@ Trust boundaries:
 | T8 | Log leakage | `pipeline::Record`, `log_partial_refusal`, `secrets` `Debug` | `records_follow_the_information_boundary`, `secrets::tests::debug_redacts_password_and_token_hash`, `binary.rs::serves_health_logs_startup_and_stops_on_sigterm`, `security::records_never_carry_message_content_or_recipients` |
 | T9 | Secret file leakage | `secrets::load` (mode check), `secrets::from_yaml` | `secrets::tests::config_secrets_fixture` (mode bits), `::errors_never_echo_values`, `binary.rs::check_config_exit_codes` |
 | T10 | Replay | none in the relay (see below) | `security::a_replayed_request_is_a_new_message` |
-| T11 | Volume abuse with a valid token | size and count limits; **rate limits not enforced** | `limits_are_413`, `body_reading` |
+| T11 | Volume abuse with a valid token | size and count limits; `ratelimit::RateLimiter` (off by default, Rust only) | `limits_are_413`, `body_reading`, `rate_limits_are_per_token_with_a_global_cap`, `ratelimit::tests::*` |
 
 ### T1 Open relay
 
@@ -107,6 +107,9 @@ bounded by the token's policy (`secrets.yml`):
 - `allowed_from_addresses`: when set, the exact `From:` addresses
   (local part compared lowercased). When absent the token may use **any**
   local part of its from domains; prefer an address list for every token.
+  Both relays log one WARNING record per such token at startup
+  (`event=token_without_address_list` with its `token_label`), before the
+  startup record; the load does not fail.
 
 Failures are `403` with the decisive value in the message. Tokens never
 appear in logs, error messages, `--check-config` output or the startup
@@ -178,7 +181,11 @@ attachments.
   structure headers: `Bcc`, `Received`, `Return-Path`, `Message-Id`, `Date`,
   `From`, `To`, `Cc`, `Subject`, `Sender`, `MIME-Version`, `Content-Type`,
   `Content-Transfer-Encoding`, `Content-Disposition`, `Content-ID`,
-  `Disposition-Notification-To`, `Return-Receipt-To` and every `Resent-*`.
+  `Disposition-Notification-To`, `Return-Receipt-To`, the authentication
+  headers of the signing and receiving MTAs `DKIM-Signature` and
+  `Authentication-Results`, every `Resent-*` and every `ARC-*`. None of the
+  applications sends these through Anymail (checked 2026-12-09); a caller
+  copy is a `400` (`DangerousHeaderError`) in both relays.
 - Both runtimes cap custom header names at 76 ASCII bytes excluding `h:`,
   matching the Rust encoder's limit. The HTTP 400 length error omits the name
   and value and is returned before MIME assembly or SMTP.
@@ -208,12 +215,8 @@ Unknown and unsupported form keys have fixed, value-free HTTP 400 categories
 expand or forge these diagnostics; both encodings are covered with near-limit
 synthetic keys and the shared process parity corpus. Refusals never submit SMTP.
 
-Residual: headers outside the denylist pass unchanged, for example
-`List-Unsubscribe`, `Auto-Submitted`, but also `DKIM-Signature`,
-`ARC-*` or `Authentication-Results`. A forged signature fails verification
-and receivers replace their own authentication results, so this is not a
-sender bypass, but the denylist could be extended to those names (open
-point).
+Residual: other headers outside the denylist pass unchanged, for example
+`List-Unsubscribe`, `Auto-Submitted` or `X-*` names.
 
 ### T7 SSRF through attachments or remote content
 
@@ -294,16 +297,30 @@ token's narrow scope (T3) and revocation (runbook). A replay window or
 idempotency key would need client support that Anymail does not offer;
 none is planned.
 
-### T11 Volume abuse (out of scope here)
+### T11 Volume abuse
 
 Request size, attachment count and size, recipient count and header length
 are limited (`MAX_*` settings, `413`). Both runtimes also reject decoded AMP
 markup above 200,000 UTF-8 bytes at form admission with HTTP 413 before SMTP.
-Rate limiting (`429`) is reserved but
-**not enforced**, by the relay or the proxy. It is tracked by the backlog item
-*Rate limiting and abuse controls*; the limits need an owner decision, and the
-Python rollback window (until 2026-11-16) keeps both implementations'
-behaviour aligned until then.
+
+The Rust relay has request rate limits, **off by default**:
+
+- `MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE`: requests per minute for each
+  token label (a token bucket: a burst of that many, then that many per
+  minute).
+- `MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE`: the same over all tokens
+  together, a cap above the per-token buckets.
+
+`0` (the default) disables a limit; values are integers up to 2^32−1. Every
+authenticated request counts, whatever its later outcome; a refused request
+takes nothing from either bucket. A refusal is Mailgun's
+`429` with `{"message":"Too many requests"}` and `Retry-After` (whole
+seconds until both buckets have room), logged as `result=rate_limited`,
+`error_class=RateLimitError`, before admission, body reading or SMTP. The
+startup record shows both values. Buckets are in memory and start full at
+each start. The Python rollback has no rate limit (divergence D-25 in
+`rust/PLAN.md`) and ignores the two variables. The values are an owner
+decision; until then the limits stay off and the proxy enforces none.
 
 ## Runbook: rotation and revocation
 
@@ -367,13 +384,11 @@ together, because the backend binds the login to the envelope sender (T5).
 
 ## Open points
 
-- Rate limiting (T11): limits and placement (relay or proxy) need an owner
-  decision; deliberately not part of this review.
-- Denylist extension (T6): consider refusing `DKIM-Signature`, `ARC-*` and
-  `Authentication-Results` in `h:*`; check the applications' Anymail output
-  first.
+- Rate limiting (T11): the Rust relay can enforce per-token and global
+  limits, but the values need an owner decision; they are off until then.
 - Domain-only tokens (T3): any token without `allowed_from_addresses` may use
-  every local part of its domains; consider requiring an address list.
+  every local part of its domains. Startup warns per token; consider
+  requiring an address list.
 
 ## Rust acquisition deadlines
 

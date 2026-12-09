@@ -177,6 +177,10 @@ fn serves_health_logs_startup_and_stops_on_sigterm() {
     assert_eq!(record["bind"], format!("127.0.0.1:{port}"));
     assert_eq!(record["token_labels"], serde_json::json!(["alpha", "zeta"]));
     assert_eq!(record["log_level"], "ERROR");
+    assert_eq!(record["rate_limit_token_per_minute"], 0);
+    assert_eq!(record["rate_limit_global_per_minute"], 0);
+    // The T3 warnings are below the configured level.
+    assert!(server.warnings.is_empty());
     assert!(!line.contains("hunter2") && !line.contains(SHA), "{line}");
 
     let response = get(port, "/health");
@@ -230,6 +234,8 @@ fn free_port() -> u16 {
 struct Server {
     child: std::process::Child,
     port: u16,
+    /// The T3 warnings logged before the startup record.
+    warnings: Vec<String>,
     startup: String,
     stdout: BufReader<std::process::ChildStdout>,
 }
@@ -255,12 +261,18 @@ fn start(env: &[(&str, &str)]) -> Server {
             .spawn()
             .unwrap();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut warnings = Vec::new();
         let mut startup = String::new();
         stdout.read_line(&mut startup).unwrap();
+        while startup.contains("\"event\":\"token_without_address_list\"") {
+            warnings.push(std::mem::take(&mut startup));
+            stdout.read_line(&mut startup).unwrap();
+        }
         if startup.contains("\"event\":\"startup\"") {
             return Server {
                 child,
                 port,
+                warnings,
                 startup,
                 stdout,
             };
@@ -277,6 +289,29 @@ fn terminate(child: &mut std::process::Child) -> std::process::ExitStatus {
         .unwrap();
     assert!(killed.success());
     wait_before(child, Duration::from_secs(10))
+}
+
+#[test]
+fn warns_about_tokens_without_address_list_before_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = secrets_file(dir.path(), 0o600);
+    let mut server = start(&[("MAILGUN_RELAY_SECRETS_PATH", path.to_str().unwrap())]);
+    let warnings: Vec<serde_json::Value> = server
+        .warnings
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let labels: Vec<&str> = warnings
+        .iter()
+        .map(|record| {
+            assert_eq!(record["level"], "WARNING");
+            assert_eq!(record["logger"], "mailgun_relay.service");
+            record["token_label"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(labels, ["alpha", "zeta"]);
+    assert!(server.warnings.iter().all(|line| !line.contains(SHA)));
+    assert!(terminate(&mut server.child).success());
 }
 
 #[test]

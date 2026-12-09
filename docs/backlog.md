@@ -144,6 +144,8 @@ Acceptance criteria:
 - Maximum recipients, message size, attachment count, and header count are enforced.
 - Abuse limits are documented and tested.
 
+Status (2026-12-09): the Rust relay implements per-token and global token buckets (429 with `Retry-After`), off by default and tested (`docs/security.md` T11); Python rollback has none (D-25). Open: the owner chooses the values and they are set in ops-control.
+
 Notes/dependencies: Coordinate final limits with ops reverse proxy and expected app traffic.
 
 ### Robust error model

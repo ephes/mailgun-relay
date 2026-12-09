@@ -2269,3 +2269,55 @@ async fn unrecognized_form_names_have_fixed_refusals() {
         }
     }
 }
+
+async fn recorder_send(h: &Harness) -> Reply {
+    h.post(
+        Some(&basic("api", RECORDER_TOKEN)),
+        "mg.wersdoerfer.de",
+        encode(Encoding::Urlencoded, &MINIMUM),
+    )
+    .await
+}
+
+/// T11 (Rust only): a token bucket per token label and a global cap, both
+/// off by default; a refusal is Mailgun's 429 before admission or SMTP.
+#[tokio::test]
+async fn rate_limits_are_per_token_with_a_global_cap() {
+    let h = Harness::new();
+    for _ in 0..5 {
+        let reply = h.homepage(encode(Encoding::Urlencoded, &MINIMUM)).await;
+        assert_eq!(reply.status(), 200, "{}", reply.json);
+    }
+
+    let h = Harness::with(Settings {
+        rate_limit_token_per_minute: 2,
+        ..settings()
+    });
+    for _ in 0..2 {
+        let reply = h.homepage(encode(Encoding::Urlencoded, &MINIMUM)).await;
+        assert_eq!(reply.status(), 200, "{}", reply.json);
+    }
+    let reply = h.homepage(encode(Encoding::Multipart, &MINIMUM)).await;
+    assert_error(&reply, 429);
+    assert_eq!(reply.json["message"], "Too many requests");
+    assert_eq!(reply.headers.get("retry-after").unwrap(), "30");
+    assert_eq!(recorder_send(&h).await.status(), 200);
+    assert_eq!(h.recorder.calls.lock().unwrap().len(), 3);
+    let records = h.records("request");
+    assert_eq!(records[2]["token_label"], "homepage-staging");
+    assert_eq!(records[2]["result"], "rate_limited");
+    assert_eq!(records[2]["status_code"], 429);
+    assert_eq!(records[2]["error_class"], "RateLimitError");
+    assert_eq!(records[3]["result"], "ok");
+
+    let h = Harness::with(Settings {
+        rate_limit_global_per_minute: 1,
+        ..settings()
+    });
+    let reply = h.homepage(encode(Encoding::Urlencoded, &MINIMUM)).await;
+    assert_eq!(reply.status(), 200, "{}", reply.json);
+    let reply = recorder_send(&h).await;
+    assert_error(&reply, 429);
+    assert_eq!(reply.headers.get("retry-after").unwrap(), "60");
+    assert_eq!(h.recorder.calls.lock().unwrap().len(), 1);
+}

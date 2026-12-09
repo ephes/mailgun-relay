@@ -245,7 +245,7 @@ table below is therefore the contract the relay implements:
 | Unsupported required feature | 400 | Avoid pretending unsupported Mailgun behavior worked. |
 | Rust form upload exceeds 30 seconds total | 408 | No MIME or SMTP; admission is released. |
 | Request too large | 413 | Body, attachment, or recipient limits. |
-| Rate limited | 429 | Per-token or global. |
+| Rate limited | 429 | Rust only, off by default: per-token and global token buckets (`MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE`, `MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE`). `Too many requests` with `Retry-After`; no send attempted. |
 | Admission capacity exhausted before body parsing | 503 | `Relay busy; retry later`; no send attempted. Retry with backoff. No application wait queue. |
 | SMTP temporary failure (4xx sender/HELO/DATA or any all-refused recipient reply), timeout/connection loss before Rust DATA 354 | 503 | Anymail does not retry on its own; the caller surfaces the status as `AnymailRequestsAPIError.status_code`. |
 | SMTP outcome unknown after DATA 354 | 503 | `Upstream SMTP delivery outcome unknown; verify delivery before retrying`. The peer may already have accepted the message. |

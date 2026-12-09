@@ -930,6 +930,123 @@
    "expected": "dangerous",
    "headers": [
     [
+     "ARC-Seal",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "arc-message-signature",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "ARC-Authentication-Results",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "ARC-",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "ARC",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "Arcx",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "X-ARC-Seal",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "DKIM-Signature-X",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "X-DKIM-Signature",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "ok",
+   "headers": [
+    [
+     "X-Authentication-Results",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "authentication-results",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "AUTHENTICATION-RESULTS",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "Authentication-Results",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
      "bcc",
      "ok"
     ]
@@ -1138,6 +1255,33 @@
    "headers": [
     [
      "Disposition-Notification-To",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "dkim-signature",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "DKIM-SIGNATURE",
+     "ok"
+    ]
+   ]
+  },
+  {
+   "expected": "dangerous",
+   "headers": [
+    [
+     "Dkim-Signature",
      "ok"
     ]
    ]

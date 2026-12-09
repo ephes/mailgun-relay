@@ -1795,6 +1795,16 @@ HEADER_NAMES = [
     "Resentx",
     "X-Bcc",
     "Bcc-X",
+    "ARC-Seal",
+    "arc-message-signature",
+    "ARC-Authentication-Results",
+    "ARC-",
+    "ARC",
+    "Arcx",
+    "X-ARC-Seal",
+    "DKIM-Signature-X",
+    "X-DKIM-Signature",
+    "X-Authentication-Results",
 ] + [
     variant
     for name in sorted(headers_module._DANGEROUS_HEADER_NAMES)

@@ -318,6 +318,10 @@ async fn identity_and_structure_headers_are_refused() {
         "h:Content-Transfer-Encoding",
         "h:Disposition-Notification-To",
         "h:Return-Receipt-To",
+        "h:DKIM-Signature",
+        "h:Authentication-Results",
+        "h:ARC-Seal",
+        "h:arc-message-signature",
     ] {
         let h = Harness::new();
         let fields = with(&[(name, "evil@evil.test")]);

@@ -83,6 +83,11 @@ pub struct Settings {
     pub max_recipients: i64,
     pub max_header_value_length: i64,
     pub log_level: Level,
+    /// Requests per minute and token label; 0 (the default) is no limit.
+    /// Rust only (T11).
+    pub rate_limit_token_per_minute: u32,
+    /// Requests per minute over all tokens; 0 (the default) is no limit.
+    pub rate_limit_global_per_minute: u32,
 }
 
 impl Settings {
@@ -129,6 +134,12 @@ impl Settings {
             log_level: env.parsed("LOG_LEVEL", "INFO", |v| {
                 Level::from_name(v)
                     .ok_or_else(|| "one of CRITICAL ERROR WARNING INFO DEBUG TRACE".into())
+            })?,
+            rate_limit_token_per_minute: env.parsed("RATE_LIMIT_TOKEN_PER_MINUTE", "0", |v| {
+                range(parse_int(v)?, 0, u32::MAX.into())
+            })?,
+            rate_limit_global_per_minute: env.parsed("RATE_LIMIT_GLOBAL_PER_MINUTE", "0", |v| {
+                range(parse_int(v)?, 0, u32::MAX.into())
             })?,
         };
         if settings.bind_host.is_empty() {
@@ -423,6 +434,37 @@ mod tests {
             assert_eq!(parse_int(input).ok(), expected, "{input:?}");
         }
         assert!(parse_port_strict("8085.0").is_err());
+    }
+
+    #[test]
+    fn rate_limits_are_off_by_default_and_bounded() {
+        let settings = Settings::from_env([]).unwrap();
+        assert_eq!(settings.rate_limit_token_per_minute, 0);
+        assert_eq!(settings.rate_limit_global_per_minute, 0);
+        let settings = Settings::from_env([
+            (
+                "MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE".into(),
+                " 2 ".into(),
+            ),
+            (
+                "mailgun_relay_rate_limit_global_per_minute".into(),
+                "1_000".into(),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(settings.rate_limit_token_per_minute, 2);
+        assert_eq!(settings.rate_limit_global_per_minute, 1000);
+        for field in [
+            "MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE",
+            "MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE",
+        ] {
+            for value in ["-1", "4294967296", "x", "1.5", ""] {
+                assert!(
+                    Settings::from_env([(field.into(), value.into())]).is_err(),
+                    "{field}={value}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ mod mime;
 mod pipeline;
 mod policy;
 mod pystr;
+mod ratelimit;
 mod secrets;
 mod smtp;
 mod yaml;
@@ -343,6 +344,8 @@ struct Startup<'a> {
     token_labels: Vec<&'a str>,
     max_body_bytes: i64,
     max_recipients: i64,
+    rate_limit_token_per_minute: u32,
+    rate_limit_global_per_minute: u32,
 }
 
 fn startup_record<'a>(settings: &'a Settings, secrets: &'a Secrets, bind: &'a str) -> Startup<'a> {
@@ -363,12 +366,41 @@ fn startup_record<'a>(settings: &'a Settings, secrets: &'a Secrets, bind: &'a st
         token_labels,
         max_body_bytes: settings.max_body_bytes,
         max_recipients: settings.max_recipients,
+        rate_limit_token_per_minute: settings.rate_limit_token_per_minute,
+        rate_limit_global_per_minute: settings.rate_limit_global_per_minute,
+    }
+}
+
+#[derive(Serialize)]
+struct TokenWithoutAddressList<'a> {
+    token_label: &'a str,
+}
+
+/// T3: a token without `allowed_from_addresses` may send as any local part
+/// of its from domains. One WARNING per such token, before the startup
+/// record (`relay:app.py` `log_startup`).
+fn warn_tokens_without_address_list(logger: &Logger, secrets: &Secrets) {
+    let mut labels: Vec<&str> = secrets
+        .tokens
+        .iter()
+        .filter(|token| token.allowed_from_addresses.is_none())
+        .map(|token| token.label.as_str())
+        .collect();
+    labels.sort_unstable();
+    for token_label in labels {
+        logger.emit(
+            Level::Warning,
+            SERVICE_LOGGER,
+            "token_without_address_list",
+            &TokenWithoutAddressList { token_label },
+        );
     }
 }
 
 /// Logged at INFO, or at the configured level if that is higher, so a
 /// quieter `LOG_LEVEL` never hides the start.
 fn log_startup(logger: &Logger, settings: &Settings, secrets: &Secrets, bind: &str) {
+    warn_tokens_without_address_list(logger, secrets);
     let level = logger.threshold().max(Level::Info);
     let record = startup_record(settings, secrets, bind);
     logger.emit(level, SERVICE_LOGGER, "startup", &record);

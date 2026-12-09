@@ -290,7 +290,7 @@ table in `docs/api-compatibility.md`):
 - `401 Unauthorized`: missing auth, wrong username, invalid token. `WWW-Authenticate: Basic realm="MG API"` set on the response.
 - `403 Forbidden`: authenticated token is not allowed to use the requested path domain, from-domain, or from-address.
 - `413 Payload Too Large`: body, attachment, or recipient count limit exceeded.
-- `429 Too Many Requests`: reserved for future per-token / global rate limiting; not enforced by the relay today.
+- `429 Too Many Requests`: Rust only, when `MAILGUN_RELAY_RATE_LIMIT_TOKEN_PER_MINUTE` or `MAILGUN_RELAY_RATE_LIMIT_GLOBAL_PER_MINUTE` is set (both off by default); `{"message":"Too many requests"}` with `Retry-After`, before admission and SMTP (`docs/security.md` T11).
 - `502 Bad Gateway`: SMTP permanent failure (5xx response, all recipients refused without any 4xx reply, backend auth failure), and a partial recipient refusal when `MAILGUN_RELAY_FAIL_ON_PARTIAL_REFUSAL=true` (by default a partial refusal is a logged `200`).
 - `503 Service Unavailable`: SMTP temporary failure (4xx sender/HELO/DATA response, any 4xx reply when all recipients are refused including mixed 4xx/5xx replies, connection refused, timeout, OSError), or an unknown delivery outcome after DATA 354.
 

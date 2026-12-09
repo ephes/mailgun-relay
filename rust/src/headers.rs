@@ -32,8 +32,9 @@ pub fn contains_forbidden_control_chars(value: &str) -> bool {
 }
 
 /// Headers the relay sets itself, structural MIME headers and receipt
-/// requests (`_DANGEROUS_HEADER_NAMES`), compared case-insensitively; every
-/// `resent-*` name as well.
+/// requests, and the authentication headers of the signing and receiving
+/// MTAs (`_DANGEROUS_HEADER_NAMES`), compared case-insensitively; every
+/// `resent-*` and `arc-*` name as well (`_DANGEROUS_HEADER_PREFIXES`).
 const DANGEROUS: &[&str] = &[
     "bcc",
     "received",
@@ -52,15 +53,20 @@ const DANGEROUS: &[&str] = &[
     "content-id",
     "disposition-notification-to",
     "return-receipt-to",
+    "dkim-signature",
+    "authentication-results",
 ];
+
+const DANGEROUS_PREFIXES: &[&str] = &["resent-", "arc-"];
 
 fn is_dangerous(name: &str) -> bool {
     DANGEROUS
         .iter()
         .any(|denied| name.eq_ignore_ascii_case(denied))
-        || name
-            .get(..7)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("resent-"))
+        || DANGEROUS_PREFIXES.iter().any(|denied| {
+            name.get(..denied.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(denied))
+        })
 }
 
 /// `^[A-Za-z][A-Za-z0-9-]*$` as a full match (`fullmatch` in Python, so a
@@ -180,12 +186,27 @@ mod tests {
             "Cc",
             "Subject",
             "Date",
+            "DKIM-Signature",
+            "dkim-signature",
+            "Authentication-Results",
+            "ARC-Seal",
+            "arc-message-signature",
+            "ARC-Authentication-Results",
         ] {
             assert_eq!(
                 one(name, "x@example.test"),
                 Err(HeaderError::Dangerous),
                 "{name}"
             );
+        }
+        for name in [
+            "ARC",
+            "Arcx",
+            "X-ARC-Seal",
+            "DKIM-Signature-X",
+            "X-DKIM-Signature",
+        ] {
+            assert_eq!(one(name, "x"), Ok(()), "{name}");
         }
         assert_eq!(one("X-Thing", "a\0b"), Err(HeaderError::Injection));
         assert_eq!(one("Reply-To", "support@example.test"), Ok(()));

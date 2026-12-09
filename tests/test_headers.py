@@ -67,6 +67,12 @@ def test_validate_subject_allows_tab() -> None:
         "Content-ID",
         "Disposition-Notification-To",
         "Return-Receipt-To",
+        "DKIM-Signature",
+        "dkim-signature",
+        "Authentication-Results",
+        "ARC-Seal",
+        "arc-message-signature",
+        "ARC-Authentication-Results",
     ],
 )
 def test_custom_headers_reject_structural_and_spoof_headers(name: str) -> None:
@@ -102,6 +108,13 @@ def test_custom_headers_reject_received() -> None:
 def test_custom_headers_reject_return_path() -> None:
     with pytest.raises(DangerousHeaderError):
         validate_custom_headers({"Return-Path": "<evil@x.com>"}, max_value_length=998)
+
+
+@pytest.mark.parametrize(
+    "name", ["ARC", "Arcx", "X-ARC-Seal", "DKIM-Signature-X", "X-Authentication-Results"]
+)
+def test_custom_headers_allow_names_only_resembling_authentication_headers(name: str) -> None:
+    assert validate_custom_headers({name: "x"}, max_value_length=998) == {name: "x"}
 
 
 def test_custom_headers_reject_resent_from() -> None:

@@ -4,6 +4,7 @@ import json
 import logging
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from io import StringIO
 
 import pytest
@@ -96,6 +97,33 @@ def test_startup_line_records_effective_configuration(
     assert payload["smtp_max_concurrency"] == test_settings.smtp_max_concurrency
     assert payload["fail_on_partial_refusal"] is False
     assert payload["token_labels"] == ["homepage-staging", "python-podcast-staging"]
+
+
+def test_startup_warns_about_tokens_without_address_list(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    test_secrets: Secrets,
+) -> None:
+    domain_only = replace(
+        test_secrets.tokens[0], label="zz-domain-only", allowed_from_addresses=None
+    )
+    other = replace(test_secrets.tokens[1], label="aa-domain-only", allowed_from_addresses=None)
+    secrets = replace(test_secrets, tokens=(*test_secrets.tokens, domain_only, other))
+    stream = _configure_logging_to_stream(monkeypatch, test_settings.log_level)
+    log_startup(test_settings, secrets)
+
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [record["event"] for record in records] == [
+        "token_without_address_list",
+        "token_without_address_list",
+        "startup",
+    ]
+    assert [record["token_label"] for record in records[:2]] == [
+        "aa-domain-only",
+        "zz-domain-only",
+    ]
+    assert {record["level"] for record in records[:2]} == {"WARNING"}
+    assert all(domain_only.token_sha256 not in line for line in stream.getvalue().splitlines())
 
 
 def test_startup_line_survives_a_raised_log_level(

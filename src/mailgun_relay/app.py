@@ -111,6 +111,15 @@ def log_startup(settings: Settings, secrets: Secrets) -> None:
     access log, but it must not take the anchor away with it.
     """
     logger = service_logger()
+    # T3: a token without an address list may send as any local part of its
+    # from domains. One WARNING per such token, before the startup record.
+    for label in sorted(
+        policy.label for policy in secrets.tokens if policy.allowed_from_addresses is None
+    ):
+        logger.warning(
+            "token without allowed_from_addresses",
+            extra={"event": "token_without_address_list", "token_label": label},
+        )
     logger.log(
         max(logging.INFO, logger.getEffectiveLevel()),
         "startup",

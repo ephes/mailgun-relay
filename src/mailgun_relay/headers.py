@@ -57,17 +57,22 @@ _DANGEROUS_HEADER_NAMES = frozenset(
         # Read-receipt / notification headers (exfiltration vector).
         "disposition-notification-to",
         "return-receipt-to",
+        # Authentication results and signatures belong to the signing and
+        # receiving MTAs; a caller-supplied copy could confuse a receiver
+        # (T6). ``arc-*`` is refused by prefix below.
+        "dkim-signature",
+        "authentication-results",
     }
 )
 
-_RESENT_PREFIX = "resent-"
+_DANGEROUS_HEADER_PREFIXES = ("resent-", "arc-")
 
 
 def _is_dangerous(name: str) -> bool:
     lowered = name.lower()
     if lowered in _DANGEROUS_HEADER_NAMES:
         return True
-    return lowered.startswith(_RESENT_PREFIX)
+    return lowered.startswith(_DANGEROUS_HEADER_PREFIXES)
 
 
 def contains_forbidden_control_chars(value: str) -> bool:
