@@ -473,19 +473,21 @@ mod startup_tests {
         assert!(labels[0].as_str().unwrap().starts_with("000"));
     }
 
-    /// Escaping counts: labels of quotes double in the record.
+    /// Escaping counts: the quotes of the first label double and the
+    /// control characters of the second take six bytes each, so the second
+    /// fits only if escapes were undercounted.
     #[test]
     fn escaped_labels_count_with_their_escapes() {
         let (logger, lines) = Logger::capturing(Level::Info);
+        let first = format!("a{}", "\"".repeat(10_000));
         let secrets = Secrets {
             smtp: SmtpCredentials {
                 username: "relay".to_owned(),
                 password: "synthetic".to_owned(),
             },
             tokens: vec![
-                domain_only(format!("a{}", "\"".repeat(WARNING_LABEL_BUDGET))),
-                domain_only(format!("b{}", "\"".repeat(16_000))),
-                domain_only(format!("c{}", "\u{1}".repeat(3_000))),
+                domain_only(first.clone()),
+                domain_only(format!("b{}", "\u{1}".repeat(3_000))),
             ],
         };
         warn_tokens_without_address_list(&logger, &secrets);
@@ -493,8 +495,8 @@ mod startup_tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].len() < crate::log::MAX_LOG_RECORD_BYTES);
         let record: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
-        assert_eq!(record["token_count"], 3);
-        assert_eq!(record["token_labels"], serde_json::json!([]));
+        assert_eq!(record["token_count"], 2);
+        assert_eq!(record["token_labels"], serde_json::json!([first]));
         assert_eq!(record["token_labels_truncated"], true);
     }
 }
