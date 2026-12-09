@@ -10,7 +10,8 @@ All notable changes to mailgun-relay are documented here.
   with HTTP 400 (`DangerousHeaderError`): these belong to the signing and
   receiving MTAs. None of the applications sends them through Anymail.
 - Warn at startup about tokens without `allowed_from_addresses`: one record
-  `event=token_without_address_list` with their sorted `token_labels`,
+  `event=token_without_address_list` with `token_count`, the sorted
+  `token_labels` (up to 32 KiB of labels) and `token_labels_truncated`,
   before the startup record, at WARNING or the configured level if that is
   higher. Such a token may send as any local part of its from domains.
 - Check a newsletter's one-click unsubscribe pair (`List-Unsubscribe` and

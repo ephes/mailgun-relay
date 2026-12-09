@@ -373,30 +373,51 @@ fn startup_record<'a>(settings: &'a Settings, secrets: &'a Secrets, bind: &'a st
 
 #[derive(Serialize)]
 struct TokensWithoutAddressList<'a> {
+    token_count: usize,
     token_labels: Vec<&'a str>,
+    token_labels_truncated: bool,
 }
 
+/// Label bytes listed in the T3 warning; well inside the log record limit,
+/// so the warning is never dropped for its size.
+const WARNING_LABEL_BUDGET: usize = 32_768;
+
 /// T3: a token without `allowed_from_addresses` may send as any local part
-/// of its from domains. One record naming all such tokens, before the
-/// startup record, at WARNING or the configured level if that is higher, so
-/// a quieter `LOG_LEVEL` does not hide it (`relay:app.py` `log_startup`).
-/// One record, so the bounded log queue keeps room for the startup record.
+/// of its from domains. One record naming such tokens, before the startup
+/// record, at WARNING or the configured level if that is higher, so a
+/// quieter `LOG_LEVEL` does not hide it (`relay:app.py` `log_startup`).
+/// One record, so the bounded log queue keeps room for the startup record;
+/// the sorted labels are listed up to [`WARNING_LABEL_BUDGET`] bytes.
 fn warn_tokens_without_address_list(logger: &Logger, secrets: &Secrets) {
-    let mut token_labels: Vec<&str> = secrets
+    let mut labels: Vec<&str> = secrets
         .tokens
         .iter()
         .filter(|token| token.allowed_from_addresses.is_none())
         .map(|token| token.label.as_str())
         .collect();
-    if token_labels.is_empty() {
+    if labels.is_empty() {
         return;
     }
-    token_labels.sort_unstable();
+    labels.sort_unstable();
+    let token_count = labels.len();
+    let mut budget = WARNING_LABEL_BUDGET;
+    let token_labels: Vec<&str> = labels
+        .into_iter()
+        .take_while(|label| {
+            let fits = label.len() <= budget;
+            budget = budget.saturating_sub(label.len());
+            fits
+        })
+        .collect();
     logger.emit(
         logger.threshold().max(Level::Warning),
         SERVICE_LOGGER,
         "token_without_address_list",
-        &TokensWithoutAddressList { token_labels },
+        &TokensWithoutAddressList {
+            token_labels_truncated: token_labels.len() < token_count,
+            token_count,
+            token_labels,
+        },
     );
 }
 
@@ -407,6 +428,48 @@ fn log_startup(logger: &Logger, settings: &Settings, secrets: &Secrets, bind: &s
     let level = logger.threshold().max(Level::Info);
     let record = startup_record(settings, secrets, bind);
     logger.emit(level, SERVICE_LOGGER, "startup", &record);
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::secrets::{SmtpCredentials, TokenPolicy};
+
+    fn domain_only(label: String) -> TokenPolicy {
+        TokenPolicy {
+            label,
+            token_sha256: "0".repeat(64),
+            mailgun_domains: ["example.test".to_owned()].into(),
+            allowed_from_domains: ["example.test".to_owned()].into(),
+            allowed_from_addresses: None,
+        }
+    }
+
+    /// 200 long labels would exceed the record limit; the warning stays.
+    #[test]
+    fn many_domain_only_tokens_still_warn() {
+        let (logger, lines) = Logger::capturing(Level::Info);
+        let secrets = Secrets {
+            smtp: SmtpCredentials {
+                username: "relay".to_owned(),
+                password: "synthetic".to_owned(),
+            },
+            tokens: (0..200)
+                .map(|i| domain_only(format!("{i:03}{}", "x".repeat(337))))
+                .collect(),
+        };
+        warn_tokens_without_address_list(&logger, &secrets);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].len() < crate::log::MAX_LOG_RECORD_BYTES);
+        let record: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(record["level"], "WARNING");
+        assert_eq!(record["token_count"], 200);
+        assert_eq!(record["token_labels_truncated"], true);
+        let labels = record["token_labels"].as_array().unwrap();
+        assert_eq!(labels.len(), WARNING_LABEL_BUDGET / 340);
+        assert!(labels[0].as_str().unwrap().starts_with("000"));
+    }
 }
 
 #[cfg(test)]

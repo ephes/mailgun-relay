@@ -107,10 +107,11 @@ bounded by the token's policy (`secrets.yml`):
 - `allowed_from_addresses`: when set, the exact `From:` addresses
   (local part compared lowercased). When absent the token may use **any**
   local part of its from domains; prefer an address list for every token.
-  Both relays log one record `event=token_without_address_list` with the
-  sorted `token_labels` of such tokens at startup, before the startup
-  record, at WARNING or the configured level if that is higher (so
-  `LOG_LEVEL=ERROR` does not hide it); the load does not fail.
+  Both relays log one record `event=token_without_address_list` at startup,
+  before the startup record, at WARNING or the configured level if that is
+  higher (so `LOG_LEVEL=ERROR` does not hide it): `token_count`, the sorted
+  `token_labels` up to 32 KiB of label bytes, and `token_labels_truncated`.
+  The load does not fail.
 
 Failures are `403` with the decisive value in the message. Tokens never
 appear in logs, error messages, `--check-config` output or the startup

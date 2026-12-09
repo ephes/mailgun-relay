@@ -94,6 +94,10 @@ def _app_state_from_settings(settings: Settings) -> AppState:
     return AppState(settings=settings, secrets=secrets, transport=transport)
 
 
+# Label bytes listed in the startup warning about domain-only tokens.
+_WARNING_LABEL_BUDGET = 32_768
+
+
 def log_startup(settings: Settings, secrets: Secrets) -> None:
     """Emit one structured line per process start.
 
@@ -113,15 +117,29 @@ def log_startup(settings: Settings, secrets: Secrets) -> None:
     logger = service_logger()
     # T3: a token without an address list may send as any local part of its
     # from domains. One record naming them, before the startup record, at
-    # WARNING or the configured level if that is higher.
+    # WARNING or the configured level if that is higher; the sorted labels
+    # are listed up to a byte budget, as in Rust.
     domain_only = sorted(
         policy.label for policy in secrets.tokens if policy.allowed_from_addresses is None
     )
     if domain_only:
+        listed: list[str] = []
+        budget = _WARNING_LABEL_BUDGET
+        for label in domain_only:
+            size = len(label.encode("utf-8"))
+            if size > budget:
+                break
+            listed.append(label)
+            budget -= size
         logger.log(
             max(logging.WARNING, logger.getEffectiveLevel()),
             "token without allowed_from_addresses",
-            extra={"event": "token_without_address_list", "token_labels": domain_only},
+            extra={
+                "event": "token_without_address_list",
+                "token_count": len(domain_only),
+                "token_labels": listed,
+                "token_labels_truncated": len(listed) < len(domain_only),
+            },
         )
     logger.log(
         max(logging.INFO, logger.getEffectiveLevel()),

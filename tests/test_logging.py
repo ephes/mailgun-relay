@@ -115,6 +115,8 @@ def test_startup_warns_about_tokens_without_address_list(
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert [record["event"] for record in records] == ["token_without_address_list", "startup"]
     assert records[0]["token_labels"] == ["aa-domain-only", "zz-domain-only"]
+    assert records[0]["token_count"] == 2
+    assert records[0]["token_labels_truncated"] is False
     assert records[0]["level"] == "WARNING"
     assert domain_only.token_sha256 not in stream.getvalue()
 
@@ -122,6 +124,25 @@ def test_startup_warns_about_tokens_without_address_list(
     log_startup(test_settings, secrets)
     records = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert [record["level"] for record in records] == ["ERROR", "ERROR"]
+
+
+def test_startup_warning_lists_labels_up_to_a_byte_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    test_secrets: Secrets,
+) -> None:
+    tokens = tuple(
+        replace(test_secrets.tokens[0], label=f"{i:03}" + "x" * 337, allowed_from_addresses=None)
+        for i in range(200)
+    )
+    stream = _configure_logging_to_stream(monkeypatch, test_settings.log_level)
+    log_startup(test_settings, replace(test_secrets, tokens=tokens))
+
+    warning = json.loads(stream.getvalue().splitlines()[0])
+    assert warning["token_count"] == 200
+    assert warning["token_labels_truncated"] is True
+    assert len(warning["token_labels"]) == 32_768 // 340
+    assert warning["token_labels"][0].startswith("000")
 
 
 def test_startup_line_survives_a_raised_log_level(
