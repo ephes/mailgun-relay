@@ -138,13 +138,22 @@ the filename and bytes. The raw metadata length limit applies before stripping.
 
 A newsletter sends `h:List-Unsubscribe` and `h:List-Unsubscribe-Post`
 (RFC 8058 one-click unsubscribe). Both are ordinary custom headers: neither is
-on the denylist, each may occur once, and both relays pass the value through
-unchanged. A link longer than a header line may be folded or RFC 2047 encoded
-differently by the two runtimes; a receiver decodes the same value. The parity
-corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair through
-both relays and checks the decoded values the SMTP fake receives: exactly one
-of each and the HTTPS link unchanged, for a urlencoded and a multipart form and
-for the homepage and python-podcast policies. The same pair from a sender the
+on the denylist and each may occur once. A receiver reads the angle-bracketed
+URIs of a list field literally (RFC 2369), so an RFC 2047 encoded word there
+hides the link. Both relays therefore write a plain list field (`List-Id`,
+`List-Help`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`,
+`List-Post`, `List-Owner`, `List-Archive`: printable ASCII, no `=?`, every
+word within a 998-octet line) as it is, folded at most at its spaces. Rust
+does so for every plain unstructured header; Python's email package would
+encode any word longer than its 78-character fold width, so the Python relay
+registers its own header class for these names (`mime_build.MESSAGE_POLICY`).
+A list field with non-ASCII text is still encoded by both.
+
+The parity corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair,
+with a link longer than a header line, through both relays and checks what the
+SMTP fake receives: exactly one of each, the decoded value unchanged, and the
+same value literally on the wire. It covers a urlencoded and a multipart form
+and the homepage and python-podcast policies. The same pair from a sender the
 token does not list, including the other site's sender, is 403 and opens no
 SMTP message. `tests/test_python_smtp_wire.py` checks the Python relay on its
 own. Signing both header fields is the DKIM signer's job, not the relay's.

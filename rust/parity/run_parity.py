@@ -727,12 +727,21 @@ def _received(case: corpus.Case, py: Outcome, rs: Outcome) -> list[str]:
             values = [str(value) for value in message.get_all(header, [])]
             if values != expected:
                 diffs.append(f"{name}: received {header} {values!r}, the case expects {expected!r}")
+            # A receiver of a list field reads the URI literally (RFC 2369):
+            # folding only at whitespace, no RFC 2047 encoded word.
+            wire = [
+                re.sub(r"\r?\n(?=[ \t])", "", raw).strip()
+                for key, raw in message.raw_items()
+                if key.lower() == header
+            ]
+            if values == expected and wire != expected:
+                diffs.append(f"{name}: {header} on the wire {wire!r} is not the literal value")
     return diffs
 
 
 def compare(case: corpus.Case, py: Outcome, rs: Outcome) -> tuple[list[str], str | None]:
     """The unexplained differences of a case and the divergence it shows."""
-    diffs = _uncaptured(py, rs)
+    diffs = _uncaptured(py, rs) + _received(case, py, rs)
     if not _status_ok(py.response.status, case.status):
         diffs.append(f"python status {py.response.status}, the case expects {case.status}")
     if case.divergence is not None:
@@ -756,7 +765,6 @@ def compare(case: corpus.Case, py: Outcome, rs: Outcome) -> tuple[list[str], str
         return diffs, case.divergence
     diffs += _compare_http(py.response, rs.response, case.rust_values)
     diffs += _compare_smtp(py, rs)
-    diffs += _received(case, py, rs)
     diffs += _compare_records(py, rs, case.rust_values, error_class=case.error_class)
     return diffs, case.value_divergence
 

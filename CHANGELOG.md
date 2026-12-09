@@ -8,15 +8,20 @@ All notable changes to mailgun-relay are documented here.
 
 - Check a newsletter's one-click unsubscribe pair (`List-Unsubscribe` and
   `List-Unsubscribe-Post`) at the SMTP fake for both relays: the parity
-  corpus asserts the decoded values received, exactly one of each with the
-  HTTPS link unchanged, and that an unlisted or other site's sender opens no
-  SMTP message. No runtime change.
+  corpus asserts the values received, exactly one of each with the HTTPS link
+  unchanged both decoded and literally on the wire, and that an unlisted or
+  other site's sender opens no SMTP message.
 - Place the AMP alternative before the HTML fallback and keep inline files
   with the HTML part.
 - Reject AMP markup above 200,000 UTF-8 bytes with HTTP 413 before SMTP
   submission.
 
 ### Python relay
+
+- Write plain `List-*` header fields (RFC 2369/2919/8058) as they are, like
+  the Rust relay, instead of RFC 2047 encoding any word longer than 78
+  characters. A one-click unsubscribe link longer than a header line was
+  encoded and so not readable as a URI by receivers.
 
 - Share one DNS and TCP deadline across distinct SMTP addresses, reserving
   time for fallback while preserving hostname verification in STARTTLS.

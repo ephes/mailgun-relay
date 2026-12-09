@@ -305,15 +305,43 @@ def test_received_headers_compare_decoded_values_in_both_relays() -> None:
         b"List-Unsubscribe: <https://news.example.test/u/token/?a=1&b=2>",
         b"List-Unsubscribe-Post: List-Unsubscribe=One-Click",
     )
-    # Encoded and folded differently, read the same by a receiver.
+    # Folded at whitespace: the same literal value on the wire.
     _prepend_headers(
         rs,
-        b"List-Unsubscribe: =?utf-8?q?=3Chttps=3A//news=2Eexample=2Etest/u/token/?=\r\n"
-        b" =?utf-8?q?=3Fa=3D1=26b=3D2=3E?=",
+        b"List-Unsubscribe:\r\n <https://news.example.test/u/token/?a=1&b=2>",
         b"List-Unsubscribe-Post:\r\n List-Unsubscribe=One-Click",
     )
     assert run_parity._received(case, py, rs) == []
     assert run_parity._received(corpus.Case("c", corpus.Request(), 200), _outcome(), rs) == []
+
+
+def test_received_headers_must_be_literal_on_the_wire() -> None:
+    # A parser decodes the encoded words, but RFC 2369 receivers read the URI literally.
+    case = corpus.Case("newsletter", corpus.Request(), 200, received=ONE_CLICK)
+    py, rs = _outcome(), _outcome()
+    pair = b"List-Unsubscribe-Post: List-Unsubscribe=One-Click"
+    _prepend_headers(py, b"List-Unsubscribe: <https://news.example.test/u/token/?a=1&b=2>", pair)
+    _prepend_headers(
+        rs,
+        b"List-Unsubscribe: =?utf-8?q?=3Chttps=3A//news=2Eexample=2Etest/u/token/?=\r\n"
+        b" =?utf-8?q?=3Fa=3D1=26b=3D2=3E?=",
+        pair,
+    )
+    [diff] = run_parity._received(case, py, rs)
+    assert diff.startswith("rust: list-unsubscribe on the wire ['=?utf-8?q?") and diff.endswith(
+        "is not the literal value"
+    )
+
+
+def test_compare_checks_received_also_for_a_status_divergence() -> None:
+    case = corpus.Case(
+        "refused", corpus.Request(), 403, divergence="D-10", rust_status=400, received={}
+    )
+    rust = run_parity.Outcome(_response(400, '{"message":"x"}'), [], None)
+    python = _outcome()
+    python.response = _response(403, '{"message":"x"}')
+    diffs, _ = run_parity.compare(case, python, rust)
+    assert "python: sent 1 message(s), the case expects none" in diffs
 
 
 def test_received_headers_catch_missing_duplicated_and_changed_values() -> None:

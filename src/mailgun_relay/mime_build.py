@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
+from email import policy as email_policy
+from email.headerregistry import BaseHeader, HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
+from email.policy import Policy
 from email.utils import formatdate
 
 from mailgun_relay.errors import BadRequestError
@@ -11,6 +15,58 @@ from mailgun_relay.headers import (
     parse_address_list,
     parse_header_address_list,
 )
+
+# RFC 2369/2919/8058 list fields carry angle-bracketed URIs, which a receiver
+# reads literally: an RFC 2047 encoded word there hides the one-click link.
+LIST_HEADERS = (
+    "list-id",
+    "list-help",
+    "list-unsubscribe",
+    "list-unsubscribe-post",
+    "list-subscribe",
+    "list-post",
+    "list-owner",
+    "list-archive",
+)
+_MAX_LINE = 998
+
+
+def _plain(name: str, value: str) -> bool:
+    """Printable ASCII without encoded words whose words fit a 998-octet line
+    (the Rust relay's rule for writing a header value as it is)."""
+    if not re.fullmatch(r"[\t\x20-\x7e]*", value) or "=?" in value:
+        return False
+    first, *rest = value.split(" ")
+    return len(name) + 2 + len(first) <= _MAX_LINE and all(
+        len(word) + 1 <= _MAX_LINE for word in rest
+    )
+
+
+class _ListHeader(UnstructuredHeader, BaseHeader):
+    """A list field written as it is when plain, folded only at its spaces."""
+
+    def fold(self, *, policy: Policy) -> str:
+        value = str(self)
+        if not _plain(self.name, value):
+            return super().fold(policy=policy)
+        lines, line = [], f"{self.name}:"
+        for word in value.split(" "):
+            if line != f"{self.name}:" and len(line) + 1 + len(word) > _MAX_LINE:
+                lines.append(line)
+                line = ""
+            line += " " + word
+        lines.append(line)
+        return policy.linesep.join(lines) + policy.linesep
+
+
+def _message_policy() -> Policy:
+    registry = HeaderRegistry()
+    for name in LIST_HEADERS:
+        registry.map_to_type(name, _ListHeader)
+    return email_policy.default.clone(header_factory=registry)
+
+
+MESSAGE_POLICY = _message_policy()
 
 
 @dataclass(frozen=True)
@@ -120,7 +176,7 @@ def build_message(payload: MessageInput) -> tuple[EmailMessage, str, list[str]]:
     if len(set(inline_ids)) != len(inline_ids):
         raise BadRequestError("duplicate inline Content-ID")
 
-    msg = EmailMessage()
+    msg = EmailMessage(policy=MESSAGE_POLICY)
     [from_addr] = parse_address_list([payload.from_address])
     msg["From"] = from_addr
     to_list = parse_address_list(payload.to) if payload.to else []
