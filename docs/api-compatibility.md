@@ -140,27 +140,29 @@ A newsletter sends `h:List-Unsubscribe` and `h:List-Unsubscribe-Post`
 (RFC 8058 one-click unsubscribe). Both are ordinary custom headers: neither is
 on the denylist and each may occur once. A receiver reads the angle-bracketed
 URIs of a list field literally (RFC 2369), so an RFC 2047 encoded word there
-hides the link. Both relays therefore write a plain list field (`List-Id`,
-`List-Help`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`,
-`List-Post`, `List-Owner`, `List-Archive`) as it is, folded at most at its
-spaces, when it is plain: printable ASCII or tab, no RFC 2047 encoded word, and
+hides the link. Both relays therefore write a list field (`List-Id`, `List-
+Help`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Subscribe`, `List-
+Post`, `List-Owner`, `List-Archive`) that holds no RFC 2047 encoded word as it
+is, folded at most at its spaces, when it is plain: printable ASCII or tab,
 every run fitting a 998-octet line together with `Name: `. A run starts at a
 space that follows a word and carries its leading spaces (tabs count inside a
 run), so a single `List-Unsubscribe` URI may be 980 characters including its
 angle brackets (978 without), and a URI after `, ` one character less. `=?`
-inside a URI query is not an encoded word. Rust writes every plain
-unstructured header this way; Python's email package would encode any word
-longer than its 78-character fold width, so the Python relay registers its own
-header class for these names (`mime_build.MESSAGE_POLICY`) and writes a value
-literally only when its own parser left it unchanged (no encoded word decoded)
-and it is plain. Any other value keeps each relay's ordinary header handling.
-Rust forwards a plain value that holds an encoded word as it is (or refuses it
-with 400, `rust/PLAN.md` D-21), RFC 2047 encodes a value that is not plain, and
-refuses with 400 one that is not plain and holds an encoded word. Python
-decodes an encoded word and folds the result with its default policy, which
-encodes non-ASCII text and a word longer than 78 characters but may fold at a
-tab instead, so a tab-separated value over the limit can stay literal in Python
-while Rust encodes it.
+inside a URI query is not an encoded word. Rust writes every plain unstructured
+header this way; Python's email package would encode any word longer than its
+78-character fold width, so the Python relay registers its own header class for
+these names (`mime_build.MESSAGE_POLICY`) and writes a list field literally
+only when its own parser decoded no encoded word in it and it is plain.
+
+Any other list field keeps each relay's ordinary header handling. Rust forwards
+a plain value that holds encoded words, splitting one longer than 75 characters
+into shorter words where whitespace delimits it and refusing unreadable or
+unsafe ones with 400 (`rust/PLAN.md` D-21); it RFC 2047 encodes a value that is
+not plain and refuses with 400 one that is not plain and holds an encoded word.
+Python decodes encoded words and folds the result with its default policy,
+which encodes non-ASCII text and a word longer than 78 characters but may fold
+at a tab instead, so a tab-separated value over the limit can stay literal in
+Python while Rust encodes it.
 
 The parity corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair,
 with a link longer than a header line, through both relays and checks what the
