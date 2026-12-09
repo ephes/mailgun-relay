@@ -153,11 +153,14 @@ unstructured header this way; Python's email package would encode any word
 longer than its 78-character fold width, so the Python relay registers its own
 header class for these names (`mime_build.MESSAGE_POLICY`) and writes a value
 literally only when its own parser left it unchanged (no encoded word decoded)
-and it is plain. A value that is not plain keeps each relay's ordinary header
-handling: Rust RFC 2047 encodes it; Python folds it with its default policy,
-which encodes non-ASCII text and a word longer than 78 characters but may fold
-at a tab instead, so a tab-separated value over the limit can stay literal in
-Python while Rust encodes it.
+and it is plain. Any other value keeps each relay's ordinary header handling.
+Rust forwards a plain value that holds an encoded word as it is (or refuses it
+with 400, `rust/PLAN.md` D-21), RFC 2047 encodes a value that is not plain, and
+refuses with 400 one that is not plain and holds an encoded word. Python
+decodes an encoded word and folds the result with its default policy, which
+encodes non-ASCII text and a word longer than 78 characters but may fold at a
+tab instead, so a tab-separated value over the limit can stay literal in Python
+while Rust encodes it.
 
 The parity corpus (`newsletter_cases` in `rust/parity/cases.py`) sends the pair,
 with a link longer than a header line, through both relays and checks what the
