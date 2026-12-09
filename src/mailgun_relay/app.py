@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 
 from fastapi import FastAPI
@@ -94,7 +95,7 @@ def _app_state_from_settings(settings: Settings) -> AppState:
     return AppState(settings=settings, secrets=secrets, transport=transport)
 
 
-# Label bytes listed in the startup warning about domain-only tokens.
+# Serialized label bytes listed in the startup warning about domain-only tokens.
 _WARNING_LABEL_BUDGET = 32_768
 
 
@@ -126,7 +127,9 @@ def log_startup(settings: Settings, secrets: Secrets) -> None:
         listed: list[str] = []
         budget = _WARNING_LABEL_BUDGET
         for label in domain_only:
-            size = len(label.encode("utf-8"))
+            # The label as JSON, quotes, escapes and comma included; ASCII
+            # escaping bounds any formatter output and never fails.
+            size = len(json.dumps(label)) + 1
             if size > budget:
                 break
             listed.append(label)

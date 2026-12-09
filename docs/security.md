@@ -110,7 +110,8 @@ bounded by the token's policy (`secrets.yml`):
   Both relays log one record `event=token_without_address_list` at startup,
   before the startup record, at WARNING or the configured level if that is
   higher (so `LOG_LEVEL=ERROR` does not hide it): `token_count`, the sorted
-  `token_labels` up to 32 KiB of label bytes, and `token_labels_truncated`.
+  `token_labels` up to 32 KiB of JSON-escaped label text, and
+  `token_labels_truncated` (true when labels were left out).
   The load does not fail.
 
 Failures are `403` with the decisive value in the message. Tokens never

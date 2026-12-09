@@ -296,8 +296,11 @@ disables a limit; values are integers from 0 to 2^32−1. A refused request is
 `429` with `{"message":"Too many requests"}` and `Retry-After`, decided after
 authentication and before admission, and logged as `rate_limited`. Python
 ignores both variables (D-25). At startup both relays log one
-`event=token_without_address_list` record naming the tokens without
-`allowed_from_addresses`, at WARNING or the configured level if higher.
+`event=token_without_address_list` record about the tokens without
+`allowed_from_addresses`, at WARNING or the configured level if higher:
+`token_count` is their number, `token_labels` lists their sorted labels up to
+32 KiB of JSON-escaped label text, and `token_labels_truncated` is true when
+labels were left out (then compare `token_count` with the list).
 
 Logs are one JSON object per line on stdout. Every start writes
 `{"ts":…,"level":"INFO","logger":"mailgun_relay.service","event":"startup",…}`

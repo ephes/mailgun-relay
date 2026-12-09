@@ -378,8 +378,8 @@ struct TokensWithoutAddressList<'a> {
     token_labels_truncated: bool,
 }
 
-/// Label bytes listed in the T3 warning; well inside the log record limit,
-/// so the warning is never dropped for its size.
+/// Serialized (JSON-escaped) label bytes listed in the T3 warning; well
+/// inside the log record limit, so the warning is never dropped for its size.
 const WARNING_LABEL_BUDGET: usize = 32_768;
 
 /// T3: a token without `allowed_from_addresses` may send as any local part
@@ -404,8 +404,10 @@ fn warn_tokens_without_address_list(logger: &Logger, secrets: &Secrets) {
     let token_labels: Vec<&str> = labels
         .into_iter()
         .take_while(|label| {
-            let fits = label.len() <= budget;
-            budget = budget.saturating_sub(label.len());
+            // The label as written into the record, quotes and comma included.
+            let size = serde_json::to_string(label).map_or(usize::MAX, |json| json.len() + 1);
+            let fits = size <= budget;
+            budget = budget.saturating_sub(size);
             fits
         })
         .collect();
@@ -467,8 +469,33 @@ mod startup_tests {
         assert_eq!(record["token_count"], 200);
         assert_eq!(record["token_labels_truncated"], true);
         let labels = record["token_labels"].as_array().unwrap();
-        assert_eq!(labels.len(), WARNING_LABEL_BUDGET / 340);
+        assert_eq!(labels.len(), WARNING_LABEL_BUDGET / 343);
         assert!(labels[0].as_str().unwrap().starts_with("000"));
+    }
+
+    /// Escaping counts: labels of quotes double in the record.
+    #[test]
+    fn escaped_labels_count_with_their_escapes() {
+        let (logger, lines) = Logger::capturing(Level::Info);
+        let secrets = Secrets {
+            smtp: SmtpCredentials {
+                username: "relay".to_owned(),
+                password: "synthetic".to_owned(),
+            },
+            tokens: vec![
+                domain_only(format!("a{}", "\"".repeat(WARNING_LABEL_BUDGET))),
+                domain_only(format!("b{}", "\"".repeat(16_000))),
+                domain_only(format!("c{}", "\u{1}".repeat(3_000))),
+            ],
+        };
+        warn_tokens_without_address_list(&logger, &secrets);
+        let lines = lines.lock().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].len() < crate::log::MAX_LOG_RECORD_BYTES);
+        let record: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+        assert_eq!(record["token_count"], 3);
+        assert_eq!(record["token_labels"], serde_json::json!([]));
+        assert_eq!(record["token_labels_truncated"], true);
     }
 }
 

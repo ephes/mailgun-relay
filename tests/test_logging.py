@@ -141,8 +141,32 @@ def test_startup_warning_lists_labels_up_to_a_byte_budget(
     warning = json.loads(stream.getvalue().splitlines()[0])
     assert warning["token_count"] == 200
     assert warning["token_labels_truncated"] is True
-    assert len(warning["token_labels"]) == 32_768 // 340
+    assert len(warning["token_labels"]) == 32_768 // 343
     assert warning["token_labels"][0].startswith("000")
+
+
+def test_startup_warning_survives_escaped_and_unencodable_labels(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    test_secrets: Secrets,
+) -> None:
+    tokens = tuple(
+        replace(test_secrets.tokens[0], label=label, allowed_from_addresses=None)
+        for label in ("a\ud800", "b" + '"' * 32_768)
+    )
+    stream = _configure_logging_to_stream(monkeypatch, test_settings.log_level)
+    log_startup(test_settings, replace(test_secrets, tokens=tokens))
+
+    lines = stream.getvalue().splitlines()
+    assert [json.loads(line)["event"] for line in lines] == [
+        "token_without_address_list",
+        "startup",
+    ]
+    warning = json.loads(lines[0])
+    assert warning["token_count"] == 2
+    assert warning["token_labels"] == ["a\ud800"]
+    assert warning["token_labels_truncated"] is True
+    assert len(lines[0]) < 65_536
 
 
 def test_startup_line_survives_a_raised_log_level(
