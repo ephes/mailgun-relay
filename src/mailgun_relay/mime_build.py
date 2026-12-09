@@ -8,6 +8,7 @@ from email.headerregistry import BaseHeader, HeaderRegistry, UnstructuredHeader
 from email.message import EmailMessage
 from email.policy import Policy
 from email.utils import formatdate
+from typing import Any
 
 from mailgun_relay.errors import BadRequestError
 from mailgun_relay.headers import (
@@ -31,17 +32,11 @@ LIST_HEADERS = (
 _MAX_LINE = 998
 
 
-# An RFC 2047 encoded word as Python's parser decodes it; other text with
-# ``=?`` (a URI query such as ``?next=?a``) is literal.
-_ENCODED_WORD = re.compile(r"=\?[^?\s]+\?[bBqQ]\?[^?\s]*\?=")
-
-
 def _plain(name: str, value: str) -> bool:
     """The Rust relay's ``is_plain``: printable ASCII (and tab) whose every
-    whitespace-separated run, counted with its leading spaces and the width of
-    ``Name: ``, fits a 998-octet line, so the value can be written as it is.
-    A value holding an encoded word is not plain here: Python has decoded it."""
-    if not re.fullmatch(r"[\t\x20-\x7e]*", value) or _ENCODED_WORD.search(value):
+    run, split at a space after a word and counted with its leading spaces and
+    the width of ``Name: ``, fits a 998-octet line."""
+    if not re.fullmatch(r"[\t\x20-\x7e]*", value):
         return False
     reserve, run, in_word = len(name) + 2, 0, False
     for char in value:
@@ -55,14 +50,26 @@ def _plain(name: str, value: str) -> bool:
 
 
 class _ListHeader(UnstructuredHeader, BaseHeader):
-    """A list field written as it is when plain, folded only at its spaces."""
+    """A list field written as it is when plain, folded only at its spaces.
+
+    Only a value Python's own parser left unchanged (no encoded word it
+    decoded) is written literally; any other value keeps the default fold."""
+
+    @classmethod
+    def parse(cls, value: str, kwds: dict[str, Any]) -> None:
+        super().parse(value, kwds)
+        kwds["unchanged"] = kwds["decoded"] == value
+
+    def init(self, *args: Any, **kw: Any) -> None:
+        unchanged = kw.pop("unchanged")
+        super().init(*args, **kw)
+        self._literal = unchanged and _plain(self.name, str(self))
 
     def fold(self, *, policy: Policy) -> str:
-        value = str(self)
-        if not _plain(self.name, value):
+        if not self._literal:
             return super().fold(policy=policy)
         lines, line = [], f"{self.name}:"
-        for word in value.split(" "):
+        for word in str(self).split(" "):
             if line != f"{self.name}:" and len(line) + 1 + len(word) > _MAX_LINE:
                 lines.append(line)
                 line = ""

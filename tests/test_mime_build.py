@@ -407,6 +407,8 @@ def _wire_header(name: str, value: str) -> tuple[str, str]:
         "<https://news.example.test/u?a=" + "a" * (980 - 32) + ">",
         # Two long URIs: folded at the space only.
         "<https://a.example.test/" + "y" * 900 + ">, <mailto:u@b.example.test>",
+        # A later run counts its leading space: 18 + 1 + 979 = 998.
+        "<mailto:a@b.co>, <" + "a" * 977 + ">",
     ],
 )
 def test_plain_list_unsubscribe_is_written_literally(value: str) -> None:
@@ -420,6 +422,8 @@ def test_plain_list_unsubscribe_is_written_literally(value: str) -> None:
     [
         # One octet past Rust's is_plain: both relays encode it.
         "<https://news.example.test/u?a=" + "a" * (981 - 32) + ">",
+        # The same limit for a later run: 18 + 1 + 980 = 999.
+        "<mailto:a@b.co>, <" + "a" * 978 + ">",
         "Grüße <https://news.example.test/u>",
     ],
 )
