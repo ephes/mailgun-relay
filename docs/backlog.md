@@ -186,7 +186,7 @@ Acceptance criteria:
 - Partial recipient acceptance behavior is documented and tested. (Done: logged 200 by default, opt-in 502; see `docs/api-compatibility.md`.)
 - Retry policy is deliberate: either synchronous SMTP result only, or a queue is introduced with documented semantics.
 
-Status (2026-12-10): done. Both relays bound DNS and connect together by `MAILGUN_RELAY_SMTP_TIMEOUT_S` and the whole SMTP session by `MAILGUN_RELAY_SMTP_SESSION_TIMEOUT_S`, Rust also the body acquisition (`docs/security.md`, *Rust acquisition deadlines*). Partial refusals are documented and tested (`docs/api-compatibility.md`). Submission stays synchronous without a queue; temporary failures are a retryable 503 and the relay does not retry on its own (CHANGELOG, *Delivery reliability* and *Availability*).
+Status (2026-12-10): done. SMTP connection and session timeouts are explicit settings (`MAILGUN_RELAY_SMTP_TIMEOUT_S`, `MAILGUN_RELAY_SMTP_SESSION_TIMEOUT_S`), and Rust also bounds the body acquisition; the exact semantics per relay are in `docs/security.md`, *Rust acquisition deadlines*. Partial refusals are documented and tested (`docs/api-compatibility.md`). Submission stays synchronous without a queue; temporary failures are a retryable 503 and the relay does not retry on its own (CHANGELOG, *Delivery reliability* and *Availability*).
 
 Notes/dependencies: MVP should prefer synchronous submission unless a queue becomes necessary.
 
@@ -200,7 +200,7 @@ Acceptance criteria:
 - Version/revision is exposed in logs or a status endpoint.
 - Release notes or changelog updates are required for behavior changes.
 
-Status (2026-12-10): done. Python installs reproducibly from a checkout with `uv.lock`; Rust ships as checksummed `rs-v*` release archives (slice S7, `rust/README.md`). The version is in `--version` and the startup record, not in `/health`. Behavior changes go into `CHANGELOG.md`.
+Status (2026-12-10): done. Python installs reproducibly from a checkout with `uv.lock`; Rust ships as checksummed `rs-v*` release archives (slice S7, `rust/README.md`). Both relays log their version in the startup record, the Rust binary also prints it with `--version`; `/health` carries no version. Behavior changes go into `CHANGELOG.md`.
 
 Notes/dependencies: Match the deployment style expected by FastDeploy and the ops repos.
 

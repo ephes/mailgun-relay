@@ -394,6 +394,10 @@ together, because the backend binds the login to the envelope sender (T5).
 
 ### Verify after any change
 
+Run these checks from an allowed source network (macmini or an application
+server); from anywhere else the ingress answers `404` before the relay sees
+the request (trust boundary 1).
+
 - `curl -fsS https://mailgun.home.xn--wersdrfer-47a.de/health` returns
   `{"status":"ok"}`.
 - A request with a wrong token is `401`, one with a foreign `from` is `403`.
