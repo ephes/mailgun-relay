@@ -2,9 +2,10 @@
 
 This repo defines the service contract and runtime expectations. Deployment implementation lives in the ops repositories:
 
-- `ops-deploy`: public typed pyinfra relay and ingress implementation, `ops_deploy.services.mailgun_relay`.
-- `ops-library`: retained public Ansible roles `mailgun_relay_deploy` and `mailgun_relay_ingress_deploy`, with their role documentation.
-- `ops-control`: engine dispatch, private controller adapter/playbook, inventory, host configuration and SOPS secrets. The central dispatcher chooses the engine; `secrets/prod/mailgun-relay.yml` and host inventory provide the same policy and implementation pins.
+- `ops-deploy`: public typed pyinfra relay and ingress implementation, `ops_deploy.services.mailgun_relay`, documented in `ops-deploy/docs/services/mailgun_relay.md`.
+- `ops-control`: private pyinfra adapter, inventory, host configuration and SOPS secrets. `secrets/prod/mailgun-relay.yml` and the macmini host inventory provide the token policy and the implementation pins.
+
+History: the relay was first deployed with the Ansible roles `mailgun_relay_deploy` and `mailgun_relay_ingress_deploy` from `ops-library` and an `ops-control` playbook. pyinfra took over on 2026-10-27, ops-control deleted the Ansible playbook in November 2026 (`49e0853`), and `ops-library` is archived and no longer deployed. Older entries in `CHANGELOG.md` and `rust/PLAN.md` that cite the roles describe that history.
 
 ## Ordinary Deployment and Python Retention
 
@@ -15,11 +16,16 @@ just deploy-one mailgun_relay
 # Equivalent alias: just deploy-one mailgun-relay
 ```
 
-There is no application-local deploy wrapper. Use this dispatcher so the
-controller's `services-metadata.yml` selects pyinfra or the retained Ansible
-path. The host inventory remains the authority for `mailgun_relay_impl` and the
-Rust version/archive checksum; this application repository does not choose or
-upgrade the deployed implementation.
+There is no application-local deploy wrapper. The dispatcher runs the
+pyinfra adapter; there is no Ansible path any more. The host inventory remains
+the authority for `mailgun_relay_impl` and the Rust version/archive checksum;
+this application repository does not choose or upgrade the deployed
+implementation.
+
+Rollback to Python: set `mailgun_relay_impl: python` in the macmini host
+inventory of `ops-control` and run `just deploy-one mailgun_relay`. That works
+even when the pinned Rust release is broken; with `python`, Rust install and
+validation failures are only warnings.
 
 The existing macmini pyinfra adapter selects `python_deploy="preserve"`. It
 retains Python source, interpreter, venv, dependencies and trust configuration
@@ -30,13 +36,11 @@ of a failed Rust release. A bad shared environment/policy still needs correction
 and redeployment; changing implementations alone cannot repair it.
 
 Public pyinfra supports explicit fresh-host Python installation/update via
-`rsync` or `git`; the retained macmini adapter does not select either. The
-Ansible play remains available with its original source synchronization and uv
-dependency behavior. The role variable reference below describes that retained
-Ansible interface. The deployment and rollback steps in `rust/PLAN.md` §11
-describe that original Ansible path, including its per-deploy venv build;
-the pyinfra preservation contract above governs the retained installation
-when that engine is selected. Operator details and deployment receipts belong in
+`rsync` or `git`; the macmini adapter does not select either. The deployment
+and rollback steps in `rust/PLAN.md` §11 describe the original Ansible path,
+including its per-deploy venv build, and are history; the pyinfra
+preservation contract above governs the installation today. Operator details
+and deployment receipts belong in
 `ops-control/docs/MAILGUN_RELAY_RUST.md`, and the typed public API is documented
 in the [ops-deploy repository](https://github.com/ephes/ops-deploy).
 
@@ -96,39 +100,43 @@ Behavior:
 
 The backend mail role documents client submission on port 587/465 and DKIM signing in the backend. The adapter should rely on that path rather than trying to sign mail itself.
 
-## `ops-library` Role Shape
+## `ops-deploy` Service Shape
 
-The shipped role is `mailgun_relay_deploy` (paired with
-`mailgun_relay_ingress_deploy` for Traefik dynamic config).
+`ops_deploy.services.mailgun_relay` (`MailgunRelayConfig` and
+`deploy_mailgun_relay`) deploys the relay and, optionally, its Traefik
+dynamic config. It ported the former `ops-library` roles one to one.
 
 Responsibilities:
 
-- Install runtime dependencies or deploy packaged artifact.
-- Create service user and directories.
-- Install systemd unit.
-- Render non-secret environment/config file.
-- Reference secret file paths without embedding secret values in role defaults.
-- Configure health checks.
-- Optionally configure reverse proxy integration if that pattern belongs in existing roles.
-- Document variables, examples, ports, security assumptions, and troubleshooting in the role README.
+- Keep the retained Python installation (`python_deploy="preserve"`) or
+  install it explicitly (`rsync`, `git`); install a pinned, checksummed Rust
+  release and select it with the `impl.conf` drop-in.
+- Create the service user and directories.
+- Install the systemd unit.
+- Render the non-secret environment file and the policy/secrets file.
+- Run the health check after a deploy.
+- Render the Traefik router, including the optional source-address
+  restriction (`ingress_allowed_ip_ranges`).
 
-Key variables (full list with descriptions in
-`ops-library/roles/mailgun_relay_deploy/README.md`):
+Key settings with their defaults (full list in
+`ops-deploy/docs/services/mailgun_relay.md`):
 
-```yaml
-mailgun_relay_public_host: "mailgun.home.xn--wersdrfer-47a.de"
-mailgun_relay_bind_host: "127.0.0.1"
-mailgun_relay_bind_port: 8085
-mailgun_relay_smtp_host: "smtp.home.xn--wersdrfer-47a.de"
-mailgun_relay_smtp_port: 587
-mailgun_relay_smtp_starttls: true
-mailgun_relay_env_path: "/etc/mailgun-relay/mailgun-relay.env"
-mailgun_relay_secrets_path: "/etc/mailgun-relay/secrets.yml"
-# Optional: CA bundle for a private-CA SMTP backend. Empty = system trust store.
-# mailgun_relay_smtp_ca_file: "/etc/ssl/private/home-ca.pem"
+```python
+public_host = "mailgun.home.xn--wersdrfer-47a.de"
+bind_host = "127.0.0.1"
+bind_port = 8085
+smtp_host = "smtp.home.xn--wersdrfer-47a.de"
+smtp_port = 587
+smtp_starttls = True
+env_dir = "/etc/mailgun-relay"  # mailgun-relay.env and secrets.yml
+impl = "python"                 # the controller pins "rust" and a release
+ingress_enabled = False
+ingress_allowed_ip_ranges = None  # None: host-only router rule
+# Optional: CA bundle for a private-CA SMTP backend. None = system trust store.
+smtp_ca_file = None
 ```
 
-The secrets file must be `0640` or stricter (the role renders
+The secrets file must be `0640` or stricter (ops-deploy renders
 `0640 root:mailgun-relay`). The service refuses to start if the file is
 world-accessible or group-writable.
 
@@ -136,19 +144,20 @@ The loopback bind assumes a local reverse proxy (Traefik) terminates TLS and
 forwards to the service. Binding to a non-loopback interface requires an
 explicit ops decision with firewall and TLS implications documented.
 
-## `ops-control` Playbook and Secrets Shape
+## `ops-control` Adapter and Secrets Shape
 
-Responsibilities (the private pyinfra adapter and retained
-`playbooks/deploy-mailgun-relay.yml`):
+Responsibilities (the private pyinfra adapter
+`pyinfra_support/mailgun_relay.py` and the macmini host inventory):
 
 - Select target host.
 - Provide hostname and reverse proxy/TLS settings.
 - Provide token policies and SMTP credentials via SOPS.
 - Configure allowed sender domains per application.
+- Provide the allowed source networks of the ingress router.
 - Deploy and verify the service using the ops workflow.
 
 SOPS-backed secret shape (matches `ops-control/secrets/prod/mailgun-relay.yml`
-and what both controller paths consume — top-level keys, no
+and what the pyinfra adapter consumes — top-level keys, no
 outer `mailgun_relay:` wrapper):
 
 ```yaml
@@ -177,17 +186,23 @@ private keys, or decrypted secret output. The raw token is never stored on
 the relay host — only its `token_sha256` lives in SOPS; the raw value goes
 into the consuming Django app's SOPS file as `django_mailgun_api_key`.
 
-## DNS and TLS Considerations
+## DNS, TLS and Reachability
 
-Later ops work must decide:
+- DNS: `mailgun.home.xn--wersdrfer-47a.de` resolves publicly through the
+  `home` namespace; the application servers resolve it over tailnet split DNS.
+- TLS: Traefik on macmini terminates TLS with a public certificate and
+  forwards to the loopback-bound service.
+- Reachability (decided and live since 2026-12-09): the name is public, but
+  both Traefik routers admit only the sender networks: the home network, the
+  tailnet and the fixed addresses of the application servers. Every other
+  source gets `404` over HTTPS. The concrete networks are private
+  configuration in `ops-control` and are not listed in this public
+  repository. The filter is a first layer only; the token, domain and sender
+  checks remain the security boundary (`docs/security.md`, trust boundary 1).
+  The operator procedure, checks and rollback of the filter are in
+  `ops-control/docs/MAILGUN_RELAY_RUST.md`.
 
-- DNS record for `mailgun.home.xn--wersdrfer-47a.de`.
-- Whether the service is reachable publicly, only through a private network, or through an authenticated reverse proxy path.
-- TLS certificate issuance method.
-- Reverse proxy routing to the local service.
-- HSTS implications for the `home.xn--wersdrfer-47a.de` namespace.
-
-No DNS or TLS changes are part of this repo slice.
+No DNS or TLS changes are part of this repository.
 
 ## Monitoring Topics
 
@@ -223,7 +238,7 @@ Operational docs should explain:
 Before production migration:
 
 - Service tests, lint, and type checks pass.
-- Ops role tests and docs are complete.
+- Ops deployment tests and docs are complete.
 - SOPS secrets are reviewed and scoped.
 - TLS and DNS are in place.
 - Health check is wired into deployment.

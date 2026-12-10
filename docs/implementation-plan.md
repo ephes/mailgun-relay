@@ -175,6 +175,10 @@ Checkpoint: Review packaging before ops integration.
 
 ## 9. Integrate with Ops Repositories
 
+This section is the original 2026 plan. Deployment has since moved to
+`ops-deploy` (pyinfra) and the `ops-control` adapter; see
+[Ops Integration](ops-integration.md) for the current shape.
+
 Actions in `ops-library` later:
 
 - Add a deployment role for installing and running `mailgun-relay`.

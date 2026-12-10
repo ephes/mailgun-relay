@@ -38,21 +38,23 @@ S10 state and follow-up checks, and [`rust/README.md`](rust/README.md) for
 Rust build and release instructions.
 
 Ordinary deployment starts in `ops-control` with
-`just deploy-one mailgun_relay` (`mailgun-relay` is an alias). Its service
-metadata selects the deployment engine, and host inventory selects the
-implementation and Rust release/checksum. The pyinfra implementation lives in
-`ops_deploy.services.mailgun_relay`; the original ops-library roles and Ansible
-playbook remain available explicitly. The operator runbook is
-`ops-control/docs/MAILGUN_RELAY_RUST.md`.
+`just deploy-one mailgun_relay` (`mailgun-relay` is an alias), which runs the
+pyinfra deployment in `ops_deploy.services.mailgun_relay`. The host inventory
+selects the implementation and Rust release/checksum. The Ansible playbook was
+deleted from ops-control in November 2026, and ops-library, which held the
+original Ansible roles, is archived; there is no Ansible deployment path any
+more. The operator runbook
+is `ops-control/docs/MAILGUN_RELAY_RUST.md`.
 
 When pyinfra is selected, the existing macmini installation uses
 `python_deploy="preserve"`: its Python source, interpreter, venv, dependencies
 and trust configuration stay in place, including beyond the minimum retention
 deadline above until explicit retirement. There is no automatic removal or
-source/runtime refresh. A Python implementation rollback uses that retained
-installation even when the pinned Rust candidate is unavailable. Explicit
-fresh-host Python installation/update remains a controller choice; directly
-invoking the retained Ansible play keeps its original source/uv behavior.
+source/runtime refresh. A Python implementation rollback sets
+`mailgun_relay_impl: python` in the ops-control host inventory and runs
+`just deploy-one mailgun_relay`; it uses that retained installation even when
+the pinned Rust candidate is unavailable. Explicit fresh-host Python
+installation/update remains a controller choice.
 Existing Django projects keep their Anymail backend and scoped relay tokens.
 
 See [`CHANGELOG.md`](./CHANGELOG.md) for changes and the earlier per-app
@@ -306,7 +308,7 @@ Out of scope:
 
 - `POST /v3/{domain}/messages.mime` (raw MIME submission) — verified unused by current Anymail callers.
 - Mailgun domains API, events API, webhooks, tracking, templates, suppressions, inbound routing, analytics, message search, or account management.
-- Deployment implementation, inventory, secrets, DNS, TLS, or Django app settings changes in this repository. Reusable pyinfra deployment lives in `ops_deploy.services.mailgun_relay`; retained Ansible roles live in `ops-library`, and `ops-control` owns engine dispatch, inventory and secrets.
+- Deployment implementation, inventory, secrets, DNS, TLS, or Django app settings changes in this repository. Reusable pyinfra deployment lives in `ops_deploy.services.mailgun_relay`, and `ops-control` owns the controller adapter, inventory and secrets.
 - Adding new sender domains to the live mail stack.
 
 ## Alternatives Considered
@@ -324,9 +326,9 @@ expand beyond simple trusted transactional sends.
 - [Implementation Plan](docs/implementation-plan.md) orders the work from empty repo to production rollout.
 - [Architecture](docs/architecture.md) describes data flow, trust boundaries, validation, SMTP submission, and failure handling.
 - [API Compatibility](docs/api-compatibility.md) documents the planned Mailgun/Anymail subset and unsupported features.
-- [Ops Integration](docs/ops-integration.md) describes the later `ops-library` and `ops-control` integration shape.
+- [Ops Integration](docs/ops-integration.md) describes the `ops-deploy` and `ops-control` integration, rollback and ingress reachability.
 - [Security](docs/security.md) is the threat model (each risk mapped to its enforcing code and tests) and the token/SMTP credential rotation and revocation runbook.
-- [Rust port](rust/README.md) is the in-progress re-implementation as a small binary; [`rust/PLAN.md`](rust/PLAN.md) is its contract.
+- [Rust port](rust/README.md) is the re-implementation as a small binary that has served production since 2026-10-17; the Python service is its retained rollback. [`rust/PLAN.md`](rust/PLAN.md) is its contract.
 
 ## Upstream References
 

@@ -172,7 +172,7 @@ Acceptance criteria:
 - Tests cover auth bypass and sender/domain bypass attempts.
 - Deployment docs describe secret rotation and token revocation.
 
-Status: done (2026-11-05). `docs/security.md` holds the threat model, maps each risk to its enforcing code and tests, and has the rotation and revocation runbook; the bypass tests are in `rust/src/security_tests.rs`. No bypass was found. Rate limiting stays with *Rate limiting and abuse controls*; the remaining open points are listed at the end of `docs/security.md`.
+Status: done (2026-11-05). `docs/security.md` holds the threat model, maps each risk to its enforcing code and tests, and has the rotation and revocation runbook; the bypass tests are in `rust/src/security_tests.rs`. No bypass was found. Rate limiting stays with *Rate limiting and abuse controls*; the remaining open points are listed at the end of `docs/security.md`. Since 2026-12-09 the ingress also admits only the sender networks (review finding RL-1, `docs/security.md` trust boundary 1); the token remains the boundary.
 
 Notes/dependencies: Review before exposing the service beyond local trusted networks.
 
@@ -186,6 +186,8 @@ Acceptance criteria:
 - Partial recipient acceptance behavior is documented and tested. (Done: logged 200 by default, opt-in 502; see `docs/api-compatibility.md`.)
 - Retry policy is deliberate: either synchronous SMTP result only, or a queue is introduced with documented semantics.
 
+Status (2026-12-10): done. Both relays bound DNS and connect together by `MAILGUN_RELAY_SMTP_TIMEOUT_S` and the whole SMTP session by `MAILGUN_RELAY_SMTP_SESSION_TIMEOUT_S`, Rust also the body acquisition (`docs/security.md`, *Rust acquisition deadlines*). Partial refusals are documented and tested (`docs/api-compatibility.md`). Submission stays synchronous without a queue; temporary failures are a retryable 503 and the relay does not retry on its own (CHANGELOG, *Delivery reliability* and *Availability*).
+
 Notes/dependencies: MVP should prefer synchronous submission unless a queue becomes necessary.
 
 ### Packaging and release workflow
@@ -198,19 +200,23 @@ Acceptance criteria:
 - Version/revision is exposed in logs or a status endpoint.
 - Release notes or changelog updates are required for behavior changes.
 
+Status (2026-12-10): done. Python installs reproducibly from a checkout with `uv.lock`; Rust ships as checksummed `rs-v*` release archives (slice S7, `rust/README.md`). The version is in `--version` and the startup record, not in `/health`. Behavior changes go into `CHANGELOG.md`.
+
 Notes/dependencies: Match the deployment style expected by FastDeploy and the ops repos.
 
 ## Phase 3: Ops Integration
 
 ### `ops-library` deployment role
 
-Rationale: Public deployment logic belongs in `ops-library`, not this repo.
+Rationale: Public deployment logic belongs in `ops-library`, not this repo. (Today: `ops-deploy`.)
 
 Acceptance criteria:
 
 - A role installs the service, configures a system user, service unit, environment file path, reverse proxy integration if needed, and health checks.
 - Role README documents variables, examples, ports, TLS expectations, and troubleshooting.
 - Role tests/lint/type checks run in `ops-library`.
+
+Status (2026-12-10): done, then superseded. The roles `mailgun_relay_deploy` and `mailgun_relay_ingress_deploy` shipped with 0.1.0 (2026-05-25, CHANGELOG *Deployment*). `ops_deploy.services.mailgun_relay` ported them for pyinfra and took over on 2026-10-27 (`ops-control/docs/MAILGUN_RELAY_RUST.md`); `ops-library` is archived since 2026-11-17 and no longer deployed. Public deployment logic now lives in `ops-deploy` (`docs/ops-integration.md`).
 
 Notes/dependencies: This repo should provide service runtime expectations and sample non-secret config only.
 
@@ -224,6 +230,8 @@ Acceptance criteria:
 - SOPS secrets contain token hashes or equivalent secret material and dedicated SMTP credentials.
 - Deployment runbook explains validation and rollback.
 
+Status (2026-12-10): done. The original playbook `playbooks/deploy-mailgun-relay.yml` was replaced by the pyinfra adapter `pyinfra_support/mailgun_relay.py` and deleted in November 2026 (ops-control `49e0853`). Token policies and SMTP credentials are in `secrets/prod/mailgun-relay.yml` (SOPS), the implementation pins in the macmini host inventory, and validation and rollback in `ops-control/docs/MAILGUN_RELAY_RUST.md`.
+
 Notes/dependencies: Do not commit real values to this repo.
 
 ### Monitoring and runbook
@@ -235,6 +243,8 @@ Acceptance criteria:
 - Monitoring covers service availability, auth failure spikes, SMTP failure spikes, latency, and rate-limit events.
 - Runbook covers checking service logs, SMTP connectivity, mail queue, token rotation, and rollback.
 - Health checks are wired into deployment.
+
+Status (2026-12-10): partly done. A Nyxmon probe sends a controlled mail through the relay every 15 minutes (ops-deploy `mail_monitoring`, `mailgun-relay-probe`), the deploy runs the health check, and `ops-control/docs/MAILGUN_RELAY_RUST.md` covers logs, token rotation and rollback (with `docs/security.md`). Open: alerts on auth and SMTP failure spikes, latency and rate-limit events.
 
 Notes/dependencies: Reuse existing ops patterns where possible.
 
@@ -251,6 +261,8 @@ Acceptance criteria:
 - Secret values are moved or rotated to service-issued tokens.
 - A staging or controlled production test send succeeds.
 
+Status (2026-12-10): done. Staging and production send through the relay with scoped tokens; their deployed `.env` carries `MAILGUN_API_URL` (CHANGELOG, *Mailgun decommission status*, 2026-08-04). A controlled production send on 2026-10-19 went through Django/Anymail, the relay and Postfix to exactly one IMAP message (CHANGELOG, S10).
+
 Notes/dependencies: App changes are out of scope for this planning slice.
 
 ### Python Podcast migration
@@ -262,6 +274,8 @@ Acceptance criteria:
 - Production settings add `MAILGUN_API_URL` pointing to the new service.
 - Sender domain and default sender policy are matched to token configuration.
 - A controlled test send succeeds and rollback is documented.
+
+Status (2026-12-10): done. Staging and production send through the relay with scoped tokens for `mg.python-podcast.de`; their deployed `.env` carries `MAILGUN_API_URL` (CHANGELOG, *Mailgun decommission status*, 2026-08-04, and the 0.1.0 acceptance evidence).
 
 Notes/dependencies: The current default sender uses `mg.python-podcast.de`; do not assume the current self-hosted mail stack accepts this domain without a separate ops decision.
 

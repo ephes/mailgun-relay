@@ -51,11 +51,11 @@ flowchart LR
 
 ## Trust Boundaries
 
-### Internet or application network to mailgun-relay
+### Application network to mailgun-relay
 
-This is the main exposed API boundary. TLS termination, Basic auth, token validation, rate limits, and request size limits apply here.
+This is the main exposed API boundary. The first layer is the reverse proxy: since 2026-12-09 its routers admit only requests from allowed source networks (the home network, the tailnet and the fixed addresses of the application servers) and answer every other source with `404`. The networks themselves are private controller configuration. After that come TLS termination, Basic auth, token validation, rate limits (Rust only, off until values are configured), and request size limits.
 
-The service must treat every request as untrusted until token, domain, and sender policy validation succeeds.
+The source filter only narrows who can reach the service; it is not an authentication, and the relay does not rely on it. The token is the actual boundary: the service must treat every request as untrusted until token, domain, and sender policy validation succeeds.
 
 ### mailgun-relay to SMTP backend
 

@@ -29,8 +29,15 @@ attempts written for this review live in `rust/src/security_tests.rs`
 Trust boundaries:
 
 1. Client → Traefik (HTTPS, public certificate) → relay on `127.0.0.1:8085`
-   (`MAILGUN_RELAY_BIND_HOST` defaults to loopback). Every request is
-   untrusted until the token is verified.
+   (`MAILGUN_RELAY_BIND_HOST` defaults to loopback). Since 2026-12-09 both
+   Traefik routers of the relay also require an allowed source address: the
+   home network, the tailnet and the fixed addresses of the application
+   servers. Other sources get `404` over HTTPS before the relay sees the
+   request. This filter is only the first layer and narrows who can try a
+   token; it is not an authentication. The token remains the actual boundary:
+   every request that reaches the relay is untrusted until the token is
+   verified. The concrete networks live in the private controller
+   configuration, not here.
 2. Relay → SMTP backend: STARTTLS with chain and hostname verification, then
    AUTH. The backend is trusted to enforce its own sender/login binding.
 3. Secrets file on the host → relay process at startup.
@@ -62,6 +69,12 @@ body is read (`decide`, step 2). Every other path is `404`/`405`/`307`, and
 The relay does not restrict **recipients**: an authenticated application may
 send to any address, as with Mailgun. The relay is therefore exactly as open
 as its tokens are secret and narrow (T3), and as its volume limits (T11).
+
+The source-address filter at the ingress (trust boundary 1, since
+2026-12-09) means a leaked token is no longer usable from an arbitrary
+Internet address. It does not replace the token check: a sender on an allowed
+network, or a request that reaches the loopback port on the relay host, still
+needs a valid token, and the relay itself does not look at source addresses.
 
 ### T2 Authentication bypass and token guessing
 
@@ -389,6 +402,10 @@ together, because the backend binds the login to the envelope sender (T5).
 
 ## Open points
 
+- Done (2026-12-09): the review finding RL-1 asked for a source-address
+  restriction at the ingress; both Traefik routers now admit only the
+  sender networks (trust boundary 1). Its second part, a volume limit per
+  token, is the rate-limiting point below.
 - Rate limiting (T11): the Rust relay can enforce per-token and global
   limits, but the values need an owner decision; they are off until then.
 - Domain-only tokens (T3): any token without `allowed_from_addresses` may use

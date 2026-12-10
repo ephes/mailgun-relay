@@ -4,6 +4,22 @@ All notable changes to mailgun-relay are documented here.
 
 ## Unreleased
 
+### Documentation
+
+- Describe the ingress source-address restriction live since 2026-12-09 (review
+  finding RL-1) as the first layer in `docs/security.md` and
+  `docs/architecture.md`, without listing networks; the token stays the
+  security boundary. `docs/ops-integration.md` now answers the reachability
+  question with that date.
+- Drop the retained Ansible path from `README.md`, `AGENTS.md` and
+  `docs/ops-integration.md`: the ops-control playbook is deleted and
+  ops-library is archived. Deployment is `ops_deploy.services.mailgun_relay`;
+  Python rollback is `mailgun_relay_impl: python` plus
+  `just deploy-one mailgun_relay`.
+- Add dated status lines with evidence to the hardening, ops and migration
+  items in `docs/backlog.md`, and call the Rust port what it is since
+  2026-10-17: the production relay.
+
 ### Both relays
 
 - Refuse `h:DKIM-Signature`, `h:Authentication-Results` and every `h:ARC-*`
