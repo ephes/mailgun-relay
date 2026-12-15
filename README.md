@@ -71,8 +71,8 @@ uv run ruff format --check .
 uv run mypy
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on every push
-and pull request on Python 3.14.10 and 3.15.2, with mypy targeting each minor
+GitHub Actions (`.github/workflows/ci.yml`) runs the same checks when started
+manually (`workflow_dispatch`; it does not run on push or pull request) on Python 3.14.10 and 3.15.2, with mypy targeting each minor
 version. It needs no secrets. For the newer local type check, run
 `uv run --frozen --python 3.15.2 mypy --python-version 3.15` (the default mypy
 configuration targets 3.14).
